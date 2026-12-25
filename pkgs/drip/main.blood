@@ -177,7 +177,16 @@ fn run(a: Vec<str>) -> u8 needs { http.Client, std.sys.Fs, std.sys.Stdio, std.sy
         return 0
     }
     if c == "install" && !rest.is_empty() {
-        for id in rest { say(install(l, ix, id, platform)?) }
+        for id in rest {
+            if ix.find(id).is_none() {
+                for f in discovered(l, src, false) {
+                    if f.id == id {
+                        fail oops("$id is not reviewed yet, so Drip has not built or checked it and cannot install it. Suggest it: ${suggest_url(f)}")
+                    }
+                }
+            }
+            say(install(l, ix, id, platform)?)
+        }
         path_hint(l)
         return 0
     }
