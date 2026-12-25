@@ -38,6 +38,9 @@ jobs:
           clang --version | head -1
           which lld-link || echo "lld-link not on PATH"
 
+      - name: Fetch dependencies (a fresh clone has none)
+        run: blood pkg fetch
+
       - name: Test the whole workspace
         run: blood test 2>&1 | tee test.log | tail -40
 
