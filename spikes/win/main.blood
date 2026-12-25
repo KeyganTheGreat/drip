@@ -1,0 +1,77 @@
+namespace win
+
+// Phase 0.3 spike: a store-like window in pkg/ui. A list of apps, a detail pane, an Install button.
+
+@derive(Copy, Eq) pub enum Msg { Pick { ix: u64 }, Install }
+
+pub struct App { pub name: str, pub summary: str, pub repo: str, pub caps: str }
+
+pub struct State {
+    pub apps: Vec<App>,
+    pub selected: u64 = 0,
+    pub installed: Vec<u64> = [],
+}
+
+pub fn sample() -> State {
+    State {
+        apps: [
+            App { name: "batatui", summary: "Battery and power stats in the terminal", repo: "github.com/orhun/batatui", caps: "Fs" },
+            App { name: "leech", summary: "Disk usage explorer", repo: "github.com/cyriltovena/leech", caps: "Fs, Process" },
+            App { name: "microgpt-blood", summary: "A tiny GPT trained from scratch", repo: "github.com/vixhal-baraiya/microgpt-blood", caps: "Fs" },
+            App { name: "btorrent", summary: "BitTorrent client", repo: "github.com/nexxeln/btorrent", caps: "Fs, Net" },
+        ],
+    }
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(20.0) })
+    v.col("root", ui.Box { h: .Fill, gap: 14.0, style: root }) { mut v =>
+        v.text("title", "Drip: Blood apps", ui.StyleId.none())
+        v.row("body", ui.Box { h: .Fill, gap: 16.0 }) { mut v =>
+            v.col("list", ui.Box { w: .Fixed { pt: 220.0 }, gap: 6.0 }) { mut v =>
+                for i in 0..s.apps.len() {
+                    let a = s.apps[i]
+                    let mark = if i == s.selected { "> " } else { "  " }
+                    v.button("app$i", "$mark${a.name}", .Pick { ix: i })
+                }
+            }
+            let a = s.apps[s.selected]
+            v.col("detail", ui.Box { gap: 8.0 }) { mut v =>
+                v.text("name", a.name, ui.StyleId.none())
+                v.text("summary", a.summary, ui.StyleId.none())
+                v.text("repo", "Source: ${a.repo}", ui.StyleId.none())
+                v.text("caps", "Declares: ${a.caps}", ui.StyleId.none())
+                v.text("warn", "Native program. Runs with your permissions.", ui.StyleId.none())
+                let label = if s.installed.contains(s.selected) { "Installed" } else { "Install" }
+                v.button("install", label, .Install)
+            }
+        }
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Pick { ix } => s.selected = ix
+        .Install => if !s.installed.contains(s.selected) { s.installed.push(s.selected) }
+    }
+    move cmds
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } { ui.run("Drip", 720.0, 420.0, sample(), draw, on) }
+}
+
+test "picking an app and installing it" {
+    let s = sample()
+    let w = ui.Scene.open<Msg>(64, 720.0, 420.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let second = ui.key("root").child("body").child("list").child("app1")
+    w.input_with(mut s, .Activate { id: second }, draw, on)
+    assert s.selected == 1
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let install = ui.key("root").child("body").child("detail").child("install")
+    w.input_with(mut s, .Activate { id: install }, draw, on)
+    assert s.installed == [1]
+}

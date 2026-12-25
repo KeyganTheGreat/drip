@@ -1,0 +1,9 @@
+#!/bin/bash
+# Clang wrapper for building Blood pkg/ui apps on Linux with wgpu-native installed in /usr/local.
+# Drops -fno-gnu-inline-asm: workaround for anomalyco/blood#229 (pkg/ui fails to build on Linux
+# as an external dependency). Remove once #229 is fixed.
+args=()
+for a in "$@"; do
+  [ "$a" = "-fno-gnu-inline-asm" ] || args+=("$a")
+done
+exec clang -DUI_LINUX_HAS_WGPU=1 "${args[@]}"

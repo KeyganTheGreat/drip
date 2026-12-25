@@ -1,0 +1,63 @@
+namespace sig
+
+// Phase 0.2 spike: Ed25519 sign and verify with std.crypto, checked against RFC 8032 vectors
+// and (via main) against an independent implementation.
+
+pub fn key32(hex: str) -> [u8; 32] fails { std.Malformed } {
+    let out: [u8; 32] = [0; 32]
+    std.enc.hex_decode(hex, mut out)?
+    out
+}
+
+pub fn sign_hex(seed_hex: str, message: [u8]) -> str fails { std.Malformed } {
+    std.enc.hex_str(std.crypto.ed25519_sign_bytes(key32(seed_hex)?, message))
+}
+
+pub fn public_hex(seed_hex: str) -> str fails { std.Malformed } {
+    std.enc.hex_32(std.crypto.ed25519_public(key32(seed_hex)?))
+}
+
+pub fn verifies(public_hex: str, message: [u8], sig_hex: str) -> bool fails { std.Malformed } {
+    let sig = std.enc.hex_decode_vec(sig_hex)?
+    std.crypto.ed25519_verify_bytes(key32(public_hex)?, message, sig) == .Valid
+}
+
+/// Usage: sig <seed-hex> <file>  -> prints public key and signature of the file, one per line.
+pub fn main() -> u8 needs { std.sys.Host } {
+    let a = std.os.args()
+    if a.len() != 2 { std.sys.Stdio.eprintln("usage: sig <seed-hex> <file>"); return 2 }
+    try {
+        let msg = std.sys.Fs.read(a[1])?
+        std.sys.Stdio.write_out("${public_hex(a[0])?}\n${sign_hex(a[0], msg)?}\n")?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+        std.Malformed { .. } => 1,
+    }
+}
+
+const SEED1: str = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+const PUB1: str = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+const SIG1: str = "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
+const SEED2: str = "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"
+const PUB2: str = "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"
+const SIG2: str = "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00"
+
+test "RFC 8032 test 1: empty message" {
+    assert public_hex(SEED1)? == PUB1
+    assert sign_hex(SEED1, b"")? == SIG1
+    assert verifies(PUB1, b"", SIG1)?
+}
+
+test "RFC 8032 test 2: one byte" {
+    assert public_hex(SEED2)? == PUB2
+    assert sign_hex(SEED2, b"\x72")? == SIG2
+    assert verifies(PUB2, b"\x72", SIG2)?
+}
+
+test "a changed message or signature fails" {
+    assert !verifies(PUB2, b"\x73", SIG2)?
+    let bad = SIG2.replace("92a0", "92a1")
+    assert !verifies(PUB2, b"\x72", bad)?
+    assert !verifies(PUB1, b"\x72", SIG2)?
+}

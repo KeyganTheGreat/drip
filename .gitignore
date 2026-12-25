@@ -1,0 +1,5 @@
+.blood/
+*-bin
+win-gpu
+win-plain
+*.log

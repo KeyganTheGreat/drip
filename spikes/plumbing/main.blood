@@ -1,0 +1,78 @@
+namespace plumbing
+
+// Phase 0.1 spike: download over HTTPS, check SHA-256, unpack tar.gz, run a child process.
+
+const SUMS_URL: str = "https://github.com/anomalyco/blood/releases/download/v0.0.22/SHA256SUMS.txt"
+const ASSET_URL: str = "https://github.com/anomalyco/blood/releases/download/v0.0.22/api-sigs.tar.gz"
+const ASSET_NAME: str = "api-sigs.tar.gz"
+
+fn fetch(url: str) -> Vec<u8> needs { http.Client } fails { http.ClientError } {
+    let req = http.ClientRequest.get(url).with_max_response_bytes(64 * 1024 * 1024)
+    http.execute_with_redirects(req, http.RedirectConfig {})?.filter_status_ok()?.body
+}
+
+/// The hex digest listed for `name` in a SHA256SUMS file, or "" if absent.
+pub fn expected_sum(sums: str, name: str) -> str {
+    for line in sums.lines() {
+        let parts = line.trim().split("  ")
+        if parts.len() == 2 && parts[1] == name { return parts[0].clone() }
+    }
+    ""
+}
+
+/// Names of the regular files in a tar archive.
+pub fn tar_names(archive: [u8]) -> Vec<str> fails { tar.Error } {
+    let names: Vec<str> = []
+    let r = tar.Reader.new()
+    r.push(archive)
+    r.finish()
+    loop {
+        match r.next()? {
+            .Entry { header } => if header.kind == .Regular { names.push(header.path.clone()) },
+            .End => break,
+            .NeedMore => break,
+            _ => {},
+        }
+    }
+    names
+}
+
+fn say(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("$s\n")?
+}
+
+fn run() needs { http.Client, std.sys.Stdio, std.sys.Process }
+    fails { http.ClientError, std.sys.IoError, std.Malformed, std.compress.gzip.Error, tar.Error, std.sys.Nonzero } {
+    let sums = std.text.from_utf8(fetch(SUMS_URL)?)?
+    let want = expected_sum(sums, ASSET_NAME)
+    let asset = fetch(ASSET_URL)?
+    say("1 download: OK, ${asset.len()} bytes")?
+    let got = std.enc.hex_32(std.crypto.sha256(asset))
+    if got == want { say("2 sha256: OK, $got")? } else { say("2 sha256: MISMATCH got $got want '$want'")? }
+    let raw = std.compress.gzip.decompress(asset, 256 * 1024 * 1024)?
+    let names = tar_names(raw)?
+    say("3 untar: OK, ${names.len()} files, first: ${names.get_cloned(0) ?? "-"}")?
+    let cmd = std.sys.command("blood")
+    cmd.args.push("--version")
+    let out = std.sys.Process.run(cmd)?
+    say("4 child process: OK, ${out.stdout.trim()}")?
+}
+
+pub fn main() fails { http.ClientError, std.sys.IoError, std.Malformed, std.compress.gzip.Error, tar.Error, std.sys.Nonzero } {
+    provide { http.Client.Host } { run()? }
+}
+
+test "expected_sum finds the listed digest" {
+    let sums = "aaa  one.tar.gz\nbbb  two.tar.gz\n"
+    assert expected_sum(sums, "two.tar.gz") == "bbb"
+    assert expected_sum(sums, "three") == ""
+}
+
+test "tar_names lists regular files" {
+    let out: Vec<u8> = []
+    let w = tar.Writer.new()
+    w.write_entry(tar.Header.dir("d"), b"", mut out)?
+    w.write_entry(tar.Header.file("d/a.txt", 2), b"hi", mut out)?
+    w.finish(mut out)?
+    assert tar_names(out)? == ["d/a.txt"]
+}
