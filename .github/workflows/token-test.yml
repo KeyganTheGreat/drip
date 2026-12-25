@@ -18,8 +18,12 @@ jobs:
         run: |
           set +e
           echo "--- code search: filename:package.blood entry"
-          out=$(gh api -X GET search/code -f q='filename:package.blood entry' -f per_page=5 2>&1)
-          echo "exit $?"
+          for try in 1 2 3 4; do
+            out=$(gh api -X GET search/code -f q='filename:package.blood entry' -f per_page=5 2>&1); rc=$?
+            [ $rc = 0 ] && break
+            echo "attempt $try: $(echo "$out" | head -c 120)"; sleep 30
+          done
+          echo "exit $rc"
           echo "$out" | jq -r 'if .total_count then "total_count=\(.total_count)  sample: \([.items[].repository.full_name] | join(", "))" else . end' 2>/dev/null || echo "$out" | head -c 600
           echo "--- repo search: package.blood in:readme"
           out=$(gh api -X GET search/repositories -f q='blood language in:readme' -f per_page=5 2>&1)
