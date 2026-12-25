@@ -65,7 +65,25 @@ fn path_hint(l: Layout) needs { std.sys.Env, std.sys.Stdio } {
 }
 
 fn run(a: Vec<str>) -> u8 needs { http.Client, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } fails { DripError } {
-    if a.is_empty() { std.sys.Stdio.eprintln(USAGE); return 2 }
+    if a.is_empty() {
+        // Double-clicking drip.exe in Explorer would only flash a console: open the window instead.
+        if drip.core.this_platform() == .WindowsX64 {
+            let exe = std.sys.Process.self_path() ?? ""
+            let store = std.path.join(dir_of(exe), "drip-store.exe")
+            if !exe.is_empty() && exists(store) {
+                let cmd = std.sys.command("cmd")
+                cmd.args = ["/c", "start", "", store]
+                let started: Option<std.sys.Output> = try std.sys.Process.run_status(cmd)
+                if started.is_some() {
+                    say("Opening the Drip window. In a terminal, `drip help` lists the commands.")
+                    return 0
+                }
+            }
+        }
+        std.sys.Stdio.eprintln(USAGE)
+        return 2
+    }
+    if a[0] == "help" || a[0] == "--help" || a[0] == "-h" { say(USAGE); return 0 }
     let l = default_layout()?
     let platform = drip.core.this_platform()
     let exe = std.sys.Process.self_path() catch { std.sys.IoError { .. } => fail oops("cannot find where drip is installed") }

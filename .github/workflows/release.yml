@@ -183,8 +183,16 @@ jobs:
           ./builds/build-linux-x64/out/drip-cat index catalogue/apps --out merged --serial "$(date +%s)" \
             --base-url . --client-dir client --client-version "$version"
           cp merged/index.json "$cat"/
+          # The scout's "New on GitHub, not reviewed" list, as the catalogue repo publishes it.
+          curl -fsSL -m 60 https://blood-watch.kit-langton.workers.dev/data/latest.json -o "$RUNNER_TEMP/latest.json"
+          GITHUB_TOKEN="${{ github.token }}" ./builds/build-linux-x64/out/drip-cat scout catalogue/apps \
+            --watch "$RUNNER_TEMP/latest.json" --state "$RUNNER_TEMP/state.json" --out found --max 2500
+          ./builds/build-linux-x64/out/drip-cat index found/apps --out found --serial "$(date +%s)" --base-url .
+          cp found/index.json "$cat/discovered.json"
+          cp found/*/*.readme.md "$cat"/ 2>/dev/null || true
           umask 077; printf '%s\n' "$DRIP_DEV_KEY" > "$RUNNER_TEMP/key"
           ./builds/build-linux-x64/out/drip-cat sign "$cat/index.json" --key "$RUNNER_TEMP/key"
+          ./builds/build-linux-x64/out/drip-cat sign "$cat/discovered.json" --key "$RUNNER_TEMP/key"
           rm -f "$RUNNER_TEMP/key"
           ls -la "$cat"
           python3 - <<'E'

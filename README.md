@@ -26,10 +26,11 @@
 - **Checked before anything runs.** The app list is signed; every download is checked against it. A changed file, an older list played back, or an unsigned list is refused and nothing is installed.
 - **Automatic updates**, on by default, with a one-click Undo. Updates that change an app's licence or who listed it wait for you.
 - **Updates itself** the same way.
+- **Finds new Blood software.** A daily scout looks through every public Blood repository it knows of and lists new programs under **New on GitHub, not reviewed**. You can read about them and suggest them; they become installable once someone reviews them.
 
-| Home | Settings | Light theme |
-|---|---|---|
-| ![Home page: updates, installed apps, apps in the catalogue](docs/images/home.png) | ![Settings: update mode, colour schemes, Drip self-update](docs/images/settings.png) | ![The Clinic light theme with an "Updated automatically" line and Undo](docs/images/light-auto.png) |
+| Home | New on GitHub | Settings | Light theme |
+|---|---|---|---|
+| ![Home page: updates, installed apps, apps in the catalogue](docs/images/home.png) | ![A program found by the scout: README, "Not reviewed" note and Suggest button](docs/images/new-on-github.png) | ![Settings: update mode, colour schemes, Drip self-update](docs/images/settings.png) | ![The Clinic light theme with an "Updated automatically" line and Undo](docs/images/light-auto.png) |
 
 ## Download
 
@@ -56,6 +57,7 @@ The installers also add the `drip` command (on Windows, tick "add to PATH" in th
 drip search [words]        find apps
 drip info <app>            source, exact version, licence, safety facts
 drip readme <app>          the app's README
+drip new [words]           programs found on GitHub, not reviewed yet
 drip install <app>...      install apps
 drip list                  installed apps
 drip update [<app>...]     update apps (all when none named)
@@ -73,7 +75,7 @@ Drip makes sure you get **exactly the build the catalogue lists**: the right com
 
 ## Add your app
 
-The catalogue is a folder of small TOML files, one per app. Open a pull request with yours; the build server builds it for every platform once it is merged. See [CONTRIBUTING.md](CONTRIBUTING.md). Apps must use a permissive open-source licence (MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unlicense or 0BSD).
+The easiest way: open the **[Add an app](https://github.com/KeyganTheGreat/drip-catalogue/issues/new?template=add-app.yml)** form, or press **Suggest it for Drip** on its page if the scout already found it. You can also open a pull request on the [catalogue](https://github.com/KeyganTheGreat/drip-catalogue) with a small TOML file; the build server builds it for every platform once it is merged. See [CONTRIBUTING.md](CONTRIBUTING.md). Apps must use a permissive open-source licence (MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unlicense or 0BSD).
 
 ## Building Drip from source
 

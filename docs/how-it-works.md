@@ -61,7 +61,21 @@ Updating keeps the previous version for **Undo** (`drip rollback`).
 
 Each pass follows Settings: *install automatically*, *ask first* or *off*, and skips apps kept at their version. An update that changes an app's licence, or moves it from "listed by its author" to "listed by the community", is held back for you even in automatic mode. What happened is written to `updates.log` and shown at the top of Drip's home page with **Undo**.
 
-## 6. Drip updating itself
+## 6. Finding new Blood software
+
+The catalogue repository runs a **scout** every day ([`scout.yml`](https://github.com/KeyganTheGreat/drip-catalogue/blob/main/.github/workflows/scout.yml)):
+
+1. It downloads [Blood Watch](https://github.com/anomalyco/blood-watch)'s daily snapshot, which lists every public Blood repository it knows with its licence, latest commit and description. No token needed.
+2. It drops archived repos, Blood's own repos, repos already in the catalogue, and repos without a permissive licence.
+3. For each remaining repo whose commit changed since the last run, it reads one file, `package.blood`, through the GitHub API with the workflow's own short-lived token. A package with an `entry` is a program; anything else is a library or a workspace and is skipped.
+4. Programs go into `discovered/` with a proposed entry and their README, and are published as a second signed list, `discovered.json`, next to the app list.
+5. For apps already in the catalogue, a newer commit becomes a pull request ("Update btree to ...").
+
+Drip shows the second list as **New on GitHub, not reviewed**: the README, source and licence, a clear "not reviewed" note, and **Suggest it for Drip**, which opens the catalogue's "Add an app" form after asking. These apps cannot be installed until a person moves them into `apps/`, because nobody has checked or built them.
+
+On 2026-12-25 the scout found 389 programs among 1,669 Blood repositories, after skipping 437 without a licence, 81 with a non-permissive licence, 486 without a `package.blood` at the root, and 146 libraries.
+
+## 7. Drip updating itself
 
 The app list also names Drip's latest version and its builds. A newer version is downloaded and checked like any app, written next to the running programs, the running files are renamed to `.old` (Windows allows renaming a running program, not overwriting it), and the new ones are moved into place. The `.old` files are deleted the next time Drip starts.
 

@@ -14,6 +14,7 @@ pub struct Sty {
     pub card: ui.StyleId, pub fault: ui.StyleId, pub code: ui.StyleId, pub rule: ui.StyleId,
     pub update: ui.StyleId, pub installed: ui.StyleId, pub status: ui.StyleId, pub status_bad: ui.StyleId,
     pub choice: ui.StyleId, pub choice_on: ui.StyleId, pub big: ui.StyleId, pub field: ui.StyleId,
+    pub mark: ui.StyleId, pub brand: ui.StyleId,
 }
 
 fn font(size: f32, face: u8) -> ui.Font { ui.Font.sized(size, face) }
@@ -61,6 +62,8 @@ pub fn styles(p: Palette, mut v: ui.View<Msg>) -> Sty {
         choice: v.style(ui.Style { pad: ui.Insets.xy(12.0, 10.0), radius: 8.0, border_w: 1.0, border: .Some(p.line), bg: .Some(p.pane), hover_bg: .Some(hover) }),
         choice_on: v.style(ui.Style { pad: ui.Insets.xy(12.0, 10.0), radius: 8.0, border_w: 2.0, border: .Some(p.accent), bg: .Some(p.raised) }),
         big: v.style(ui.Style { color: .Some(p.accent), font: font(32.0, ui.FACE_BOLD) }),
+        mark: v.style(ui.Style { bg: .Some(p.accent), corners: .Circle }),
+        brand: v.style(ui.Style { color: .Some(p.ink), font: font(17.0, ui.FACE_SEMIBOLD) }),
         field: v.style(ui.Style { bg: .Some(p.raised), border_w: 1.0, border: .Some(p.line), radius: 8.0, color: .Some(p.ink), caret_ink: .Some(p.accent), font: font(14.0, ui.FACE_REGULAR) }),
     }
 }
@@ -71,6 +74,10 @@ fn kb(n: u64) -> str { "${(n + 512) / 1024} KB" }
 
 fn top_bar(s: State, st: Sty, mut v: ui.View<Msg>) {
     v.row("bar", ui.Box { gap: 12.0, align: .Center, style: st.bar }) { mut v =>
+        v.row("brand", ui.Box { gap: 8.0, align: .Center, w: .Hug }) { mut v =>
+            v.rect("mark", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, style: st.mark })
+            v.text("name", "Drip", st.brand)
+        }
         v.field("search", "Search apps", s.query, ui.FieldSpec { w: .Fixed { pt: 380.0 }, style: st.field }, set_query)
         let chips: Vec<(str, str, Filter)> = [
             ("all", "All", Filter.All),
