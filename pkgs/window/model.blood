@@ -28,6 +28,10 @@ pub enum Msg {
     /// "Undo" on an automatic update: go back and keep the app at that version.
     UndoAuto { id: str }
     DismissAuto { id: str }
+    /// "Suggest it" on a not-reviewed app: ask before leaving Drip for the browser.
+    Suggest { id: str }
+    OpenLink
+    CancelLink
 }
 
 /// An action waiting for its `Run` message.
@@ -58,6 +62,10 @@ pub struct State {
     pub startup_dir: str = "",
     /// What the last automatic pass did.
     pub auto: drip.AutoReport = drip.AutoReport {},
+    /// Programs found on GitHub that nobody has reviewed (read only).
+    pub discovered: Vec<drip.core.IndexApp> = [],
+    /// A link waiting for the user's OK before it opens in the browser; "" when none.
+    pub confirm_url: str = "",
 }
 
 pub fn State.apps(s: State) -> Vec<drip.core.IndexApp> {
@@ -66,6 +74,18 @@ pub fn State.apps(s: State) -> Vec<drip.core.IndexApp> {
 
 pub fn State.app(s: State, id: str) -> Option<drip.core.IndexApp> {
     match s.index { .Some(ix) => ix.find(id), .None => .None }
+}
+
+/// A not-reviewed app found on GitHub, by id.
+pub fn State.found(s: State, id: str) -> Option<drip.core.IndexApp> {
+    for a in s.discovered { if a.id == id { return .Some(a.clone()) } }
+    .None
+}
+
+/// Not-reviewed apps matching the search; only shown under "All".
+pub fn State.visible_found(s: State) -> Vec<drip.core.IndexApp> {
+    if s.filter != .All { return [] }
+    drip.search(drip.core.Index { serial: 0, blood: "", apps: s.discovered.clone() }, s.query)
 }
 
 pub fn State.is_installed(s: State, id: str) -> bool { s.installed.find(id).is_some() }
@@ -110,6 +130,7 @@ pub fn init(l: drip.Layout, src: drip.Source, platform: drip.core.Platform) -> S
         .Ok(ix) => s.index = .Some(ix)
         .Err(drip.DripError { msg }) => s.error = if cached { msg.clone() } else { "Could not load the app list: $msg" }
     }
+    s.discovered = drip.discovered(l, src, true)
     s
 }
 
@@ -121,7 +142,8 @@ fn load_readme(mut s: State, id: str) needs { http.Client, std.sys.Fs } {
     s.readme_for = id.clone()
     s.readme = []
     s.readme_note = ""
-    let .Some(app) = s.app(id) else { return }
+    let pick: Option<drip.core.IndexApp> = match s.app(id) { .Some(a) => .Some(a), .None => s.found(id) }
+    let .Some(app) = pick else { return }
     match try drip.readme(s.layout, app) {
         .Ok(.Some(text)) => s.readme = blocks(text)
         .Ok(.None) => s.readme_note = "This app has no README."
@@ -164,6 +186,7 @@ fn do_job(mut s: State, move job: Job) -> str needs { http.Client, std.sys.Fs } 
             let fresh = drip.refresh(s.layout, s.source)?
             let line = "App list ${fresh.serial}: ${fresh.apps.len()} apps, signature valid"
             s.index = .Some(fresh)
+            s.discovered = drip.discovered(s.layout, s.source, true)
             line
         }
     }
@@ -214,6 +237,15 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.auto = drip.load_auto(s.layout)
             reload_installed(mut s)
         }
+        .Suggest { id } => {
+            if s.found(id) is .Some(a) { s.confirm_url = drip.suggest_url(a) }
+        }
+        .OpenLink => {
+            let url = s.confirm_url.clone()
+            s.confirm_url = ""
+            if !drip.open_in_browser(url, s.platform) { s.error = "Could not open the browser. The link is: $url" }
+        }
+        .CancelLink => s.confirm_url = ""
         .DismissAuto { id } => {
             drip.dismiss_auto(s.layout, id) catch { drip.DripError { msg: why } => s.error = why.clone() }
             s.auto = drip.load_auto(s.layout)

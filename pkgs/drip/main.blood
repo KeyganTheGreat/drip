@@ -14,6 +14,7 @@ usage:
   drip refresh              download the latest app list (checks its signature)
   drip search [words]       find apps
   drip info <app>           details and safety facts for one app
+  drip new [words]          programs found on GitHub, not reviewed yet (read only)
   drip readme <app>         the app's README, as published with the signed list
   drip install <app>...     install apps
   drip list                 installed apps
@@ -121,9 +122,39 @@ fn run(a: Vec<str>) -> u8 needs { http.Client, std.sys.Fs, std.sys.Stdio, std.sy
         if hits.is_empty() { say("no apps match") }
         return 0
     }
+    if c == "new" {
+        let found = search(drip.core.Index { serial: 0, blood: "", apps: discovered(l, src, true) }, std.text.join(rest, " "))
+        if found.is_empty() { say("nothing new found (or the list is not available)"); return 0 }
+        for a in found { say("${a.id}  ${a.summary}  (not reviewed)") }
+        say("")
+        say("${found.len()} programs found on GitHub that nobody has reviewed for Drip yet. They cannot be installed")
+        say("from Drip until they are; `drip info <app>` shows details and how to suggest one.")
+        return 0
+    }
+    if c == "info" && rest.len() == 1 && ix.find(rest[0]).is_none() {
+        for a in discovered(l, src, false) {
+            if a.id == rest[0] {
+                say("${a.name}  (not reviewed: found on GitHub, not built or checked by Drip)")
+                say("  ${a.summary}")
+                say("  source:  ${a.repo}")
+                say("  commit:  ${a.commit}")
+                say("  licence: ${a.licence}")
+                say("  suggest it for the catalogue: ${suggest_url(a)}")
+                return 0
+            }
+        }
+    }
     if c == "info" && rest.len() == 1 { cmd_info(ix, rest[0], platform)?; return 0 }
     if c == "readme" && rest.len() == 1 {
-        let .Some(app) = ix.find(rest[0]) else { fail oops("no app named \"${rest[0]}\"") }
+        let app = match ix.find(rest[0]) {
+            .Some(a) => a,
+            .None => {
+                let hit: Option<drip.core.IndexApp> = .None
+                for a in discovered(l, src, false) { if a.id == rest[0] { hit = .Some(a.clone()) } }
+                let .Some(h) = hit else { fail oops("no app named \"${rest[0]}\"") }
+                h
+            },
+        }
         match readme(l, app)? { .Some(text) => say(text), .None => say("${app.id} has no README") }
         return 0
     }

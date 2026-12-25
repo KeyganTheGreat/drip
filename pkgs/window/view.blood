@@ -100,6 +100,7 @@ fn app_list(s: State, st: Sty, mut v: ui.View<Msg>) {
                 v.text("t", if s.index.is_none() { "No app list yet. Press Refresh." } else { "No apps match." }, st.small)
             }
         }
+        let found = s.visible_found()
         for a in apps {
             let on = a.id == open
             v.col("app-${a.id}", ui.Box { gap: 2.0, style: if on { st.row_on } else { st.row } }) { mut v =>
@@ -109,6 +110,20 @@ fn app_list(s: State, st: Sty, mut v: ui.View<Msg>) {
                     badge(s, st, a.id, mut v)
                 }
                 v.text("summary", a.summary, st.small)
+            }
+        }
+        if !found.is_empty() {
+            v.col("found-head", ui.Box { gap: 2.0, style: st.row }) { mut v =>
+                v.text("h", "NEW ON GITHUB, NOT REVIEWED", st.h3)
+                v.text("n", "${found.len()} programs found by Drip's scout", st.faint)
+            }
+            for a in found {
+                let on = a.id == open
+                v.col("found-${a.id}", ui.Box { gap: 2.0, style: if on { st.row_on } else { st.row } }) { mut v =>
+                    v.on_click(.Open { id: a.id.clone() })
+                    v.text("name", a.name, if on { st.name_on } else { st.body })
+                    v.text("summary", a.summary, st.small)
+                }
             }
         }
     }
@@ -226,7 +241,42 @@ fn readme_blocks(s: State, st: Sty, mut v: ui.View<Msg>) {
     }
 }
 
+fn found_page(s: State, st: Sty, a: drip.core.IndexApp, mut v: ui.View<Msg>) {
+    v.col("page", ui.Box { gap: 18.0 }) { mut v =>
+        v.button_styled("back", "← Home", st.chip, .Home)
+        v.row("head", ui.Box { gap: 16.0 }) { mut v =>
+            v.col("title", ui.Box { gap: 4.0 }) { mut v =>
+                v.text("name", a.name, st.h1)
+                v.text_box("summary", a.summary, .Fill, .Hug, st.body)
+            }
+            v.button_styled("suggest", "Suggest it for Drip", st.primary, .Suggest { id: a.id.clone() })
+        }
+        if !s.confirm_url.is_empty() {
+            v.row("confirm", ui.Box { gap: 10.0, align: .Center, style: st.card }) { mut v =>
+                v.text_box("t", "This opens github.com in your browser, where you can ask for ${a.name} to be reviewed and added.", .Fill, .Hug, st.label)
+                v.button_styled("open", "Open GitHub", st.primary, .OpenLink)
+                v.button_styled("cancel", "Cancel", st.btn, .CancelLink)
+            }
+        }
+        v.row("cols", ui.Box { gap: 30.0 }) { mut v =>
+            v.col("main", ui.Box { gap: 10.0 }) { mut v => readme_blocks(s, st, mut v) }
+            v.col("side", ui.Box { w: .Fixed { pt: 300.0 }, gap: 9.0 }) { mut v =>
+                v.col("warn", ui.Box { style: st.fault }) { mut v =>
+                    v.text_box("t", "Not reviewed. Drip's scout found this program on GitHub. Nobody has checked it and Drip has not built it, so it cannot be installed from here yet.", .Fill, .Hug, st.label)
+                }
+                fact(st, "src", "Source", a.repo.replace("https://", ""), true, mut v)
+                fact(st, "ver", "Seen at", drip.short(a.commit), true, mut v)
+                fact(st, "lic", "Licence", a.licence, false, mut v)
+                fact(st, "kind", "Kind", if a.kind == "desktop" { "Desktop app (uses Blood's window library)" } else { "Terminal program" }, false, mut v)
+            }
+        }
+    }
+}
+
 fn app_page(s: State, st: Sty, id: str, mut v: ui.View<Msg>) {
+    if s.app(id).is_none() {
+        if s.found(id) is .Some(f) { found_page(s, st, f, mut v); return }
+    }
     let .Some(a) = s.app(id) else {
         v.text("gone", "$id is no longer in the catalogue.", st.body)
         return

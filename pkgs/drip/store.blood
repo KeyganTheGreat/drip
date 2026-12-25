@@ -78,6 +78,65 @@ pub fn refresh(l: Layout, src: Source) -> drip.core.Index needs { http.Client, s
     ix
 }
 
+/// The "New on GitHub, not reviewed" list sits next to the app list: `discovered.json`.
+pub fn discovered_url(index_url: str) -> str { resolve_url(index_url, "discovered.json") }
+
+pub fn Layout.discovered_file(l: Layout) -> str { std.path.join(l.home, "discovered.json") }
+
+/// Apps the scout found on GitHub that nobody has reviewed yet. Signed like the app list; they
+/// can be read about but not installed. Any failure (offline, not published yet) falls back to
+/// the cached copy, then to an empty list: this list is never worth an error.
+pub fn discovered(l: Layout, src: Source, fetch_new: bool) -> Vec<drip.core.IndexApp> needs { http.Client, std.sys.Fs } {
+    let url = discovered_url(src.index_url)
+    let dsrc = Source { index_url: url.clone(), public_key: src.public_key.clone() }
+    if fetch_new {
+        let text: Option<Vec<u8>> = try fetch(url, MAX_INDEX)
+        let sig: Option<Vec<u8>> = try fetch("$url.sig", 1024)
+        if text is .Some(t) {
+            if sig is .Some(g) {
+                let ix: Option<drip.core.Index> = try verify_and_parse(dsrc, t, g)
+                if ix is .Some(found) {
+                    let _ = try make_dirs(l.home)
+                    let _ = try write_atomic(l.discovered_file(), t)
+                    let _ = try write_atomic("${l.discovered_file()}.sig", g)
+                    return found.apps.clone()
+                }
+            }
+        }
+    }
+    if !exists(l.discovered_file()) { return [] }
+    let t: Option<Vec<u8>> = try read_file(l.discovered_file())
+    let g: Option<Vec<u8>> = try read_file("${l.discovered_file()}.sig")
+    if t is .Some(tt) {
+        if g is .Some(gg) {
+            let ix: Option<drip.core.Index> = try verify_and_parse(dsrc, tt, gg)
+            if ix is .Some(found) { return found.apps.clone() }
+        }
+    }
+    []
+}
+
+/// Where "Suggest it" sends people: the catalogue's "Add an app" form, filled in.
+pub fn suggest_url(app: drip.core.IndexApp) -> str {
+    let repo = app.repo.replace(":", "%3A").replace("/", "%2F")
+    "https://github.com/KeyganTheGreat/drip-catalogue/issues/new?template=add-app.yml&title=Add+${app.id}&repo=$repo"
+}
+
+/// Opens `url` in the default browser.
+pub fn open_in_browser(url: str, platform: drip.core.Platform) -> bool needs { std.sys.Process } {
+    let (program, args): (str, Vec<str>) = match platform {
+        .WindowsX64 => ("rundll32", ["url.dll,FileProtocolHandler", url.clone()]),
+        .MacosArm64 => ("open", [url.clone()]),
+        .LinuxX64 => ("xdg-open", [url.clone()]),
+    }
+    let cmd = std.sys.command(program)
+    cmd.args = args
+    match try std.sys.Process.run_status(cmd) {
+        .Ok(out) => out.status == std.sys.Exit.Code { code: 0 },
+        .Err(std.sys.IoError { .. }) => false,
+    }
+}
+
 /// The cached index, verified again from disk (a cached file is never trusted blindly).
 pub fn cached_index(l: Layout, src: Source) -> drip.core.Index needs { std.sys.Fs } fails { DripError } {
     if !exists(l.index_file()) { fail oops("no app list yet: run `drip refresh`") }

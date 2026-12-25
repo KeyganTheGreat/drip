@@ -362,3 +362,31 @@ test "local paths become file URLs" {
     assert file_url("C:\\Users\\K\\AppData\\Local\\Programs\\Drip\\test-catalogue\\index.json") == "file://C:/Users/K/AppData/Local/Programs/Drip/test-catalogue/index.json"
     assert file_url("/opt/drip/test-catalogue/index.json") == "file:///opt/drip/test-catalogue/index.json"
 }
+
+test "the not-reviewed list is signed, cached, and never an error" {
+    provide { http.Client.Host } {
+        let t = std.r#test.TempDir.with_prefix("drip-found")?
+        defer t.close_quiet()
+        let root = t.path()
+        let l = layout(root)
+        let src = publish(root, 1, C1, "v1", false)?
+        assert discovered(l, src, true) == []
+        let server = std.path.join(root, "server")
+        let found = drip.core.Index { serial: 1, blood: "0.0.22", apps: [drip.core.IndexApp {
+            id: "newtool", name: "newtool", summary: "Found on GitHub", repo: "https://github.com/x/newtool", commit: C2,
+            licence: "MIT", kind: "terminal", listed_by: "community",
+        }] }
+        let json = std.json.encode(found)
+        std.sys.write_text(std.path.join(server, "discovered.json"), json)?
+        std.sys.write_text(std.path.join(server, "discovered.json.sig"), drip.core.sign_hex(SEED, std.bytes.of_str(json))?)?
+        let got = discovered(l, src, true)
+        assert got.len() == 1 && got[0].id == "newtool"
+        // Offline: the cached copy is used.
+        std.sys.Fs.remove(std.path.join(server, "discovered.json"))?
+        assert discovered(l, src, true).len() == 1
+        // A cached copy that was changed is ignored.
+        std.sys.write_text(l.discovered_file(), json.replace("Found on GitHub", "Install me"))?
+        assert discovered(l, src, false) == []
+        assert suggest_url(got[0]).contains("repo=https%3A%2F%2Fgithub.com%2Fx%2Fnewtool")
+    }
+}

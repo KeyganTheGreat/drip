@@ -8,6 +8,7 @@ usage:
   drip-cat build  <apps-dir> <id>|--all --out DIR  build entries for this machine's platform
   drip-cat index  <apps-dir> --out DIR --serial N --base-url URL   write DIR/index.json
                   [--client-dir DIR --client-version X.Y.Z]       also list Drip's own release
+  drip-cat scout  <apps-dir> --watch latest.json --state FILE --out DIR [--max N]   find new Blood programs
   drip-cat keygen <key-file>                       new signing key; prints the public key
   drip-cat sign   <file> --key <key-file>          write <file>.sig
   drip-cat verify <file> <public-key-hex>          exit 0 only if <file>.sig is valid
@@ -125,6 +126,21 @@ fn dispatch(a: Vec<str>) -> u8 needs { http.Client, std.sys.Fs, std.sys.Stdio, s
     if c == "build" && a.len() >= 3 { return cmd_build(a)? }
     if c == "index" && a.len() >= 2 { return cmd_index(a)? }
     if c == "keygen" && a.len() == 2 { return cmd_keygen(a[1])? }
+    if c == "scout" && a.len() >= 2 {
+        let .Some(watch_file) = flag(a, "--watch") else { return usage() }
+        let .Some(state) = flag(a, "--state") else { return usage() }
+        let .Some(out) = flag(a, "--out") else { return usage() }
+        let max = std.num.parse_u64(flag(a, "--max") ?? "400") ?? 400
+        let watch_text = std.sys.Fs.read_text(watch_file)?
+        let watch = std.json.decode<Watch>(watch_text) catch {
+            std.json.Bad { .. } => { std.sys.Stdio.eprintln("$watch_file is not a Blood Watch snapshot"); return 2 }
+        }
+        let token = std.sys.Env.var("GITHUB_TOKEN") ?? ""
+        let r = scout(a[1], watch, state, out, token, max)?
+        std.sys.Stdio.write_out("${r.repos} repos in Blood Watch ${r.date}; read ${r.read_now} now; ${r.programs.len()} programs not in the catalogue; ${r.updates.len()} update proposals\n")?
+        for k in r.skipped { std.sys.Stdio.write_out("  ${k.why}: ${k.n}\n")? }
+        return 0
+    }
     if c == "sign" && a.len() >= 2 { return cmd_sign(a)? }
     if c == "verify" && a.len() == 3 { return cmd_verify(a)? }
     usage()

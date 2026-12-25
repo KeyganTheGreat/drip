@@ -1,0 +1,36 @@
+namespace drip.cat
+
+test "package.blood: programs, libraries and workspaces" {
+    assert classify("Package {\n    name: \"btree\"\n    entry: \"btree.main\"\n}") == ("program", false)
+    assert classify("Package { name: \"x\", entry: \"x.main\", deps: [Dep { name: \"ui\", source: .Blood }] }") == ("program", true)
+    assert classify("Package {\n    name: \"lib\"\n    version: \"0.1.0\"\n}") == ("library", false)
+    assert classify("Package { name: \"x\", entry: \"\" }") == ("library", false)
+    assert classify("Workspace {\n members: [\"pkgs/*\"]\n}") == ("workspace", false)
+}
+
+test "ids come from the repo name, tidied, and avoid taken ids" {
+    assert make_id("ishaan-jindal/btree", []) == "btree"
+    assert make_id("Someone/My_Cool.App", []) == "my-cool-app"
+    assert make_id("x/2048", []) == "blood-2048"
+    assert make_id("ana/btree", ["btree"]) == "ana-btree"
+}
+
+test "the snapshot filter keeps permissive, active, unlisted community repos" {
+    let r = WatchRepo { name: "a/b", group: "community", commit: "1111111111111111111111111111111111111111", license: .Some("MIT") }
+    assert prefilter(r, []) == ""
+    assert prefilter(WatchRepo { license: .Some("GPL-3.0"), ..r.clone() }, []) == "skip:licence-not-permissive"
+    assert prefilter(WatchRepo { license: .None, ..r.clone() }, []) == "skip:no-licence"
+    assert prefilter(WatchRepo { archived: true, ..r.clone() }, []) == "skip:archived"
+    assert prefilter(WatchRepo { group: "core", ..r.clone() }, []) == "skip:core"
+    assert prefilter(r, ["a/b"]) == "skip:listed"
+}
+
+test "a proposed entry passes the catalogue's own rules" {
+    let r = WatchRepo { name: "a/Tool", group: "community", commit: "1111111111111111111111111111111111111111", license: .Some("MIT"), description: .Some("Does \"things\"\nwell") }
+    let text = entry_toml("tool", r, true)
+    let (entry, problems) = check_local("tool.toml", text)
+    assert problems == []
+    let .Some(e) = entry else { assert false; return }
+    assert e.summary == "Does \"things\" well"
+    assert e.kind == .Desktop
+}

@@ -1,0 +1,227 @@
+namespace drip.cat
+
+// `drip-cat scout`: finds Blood programs on GitHub that are not in the catalogue yet, and
+// proposes updates for listed apps. Candidates come from Blood Watch's daily snapshot
+// (anomalyco/blood-watch, MIT, public, no token), which already carries each repo's licence,
+// latest commit and description; the scout then reads one file per candidate (`package.blood`)
+// through the GitHub API to tell programs from libraries. A state file remembers verdicts per
+// commit, so a daily run only reads repos that changed.
+//
+// Nothing here is listed automatically: candidates go to the "New on GitHub, not reviewed"
+// list, and people move them into the catalogue.
+
+@derive(std.Json, Eq)
+pub struct WatchRepo {
+    pub name: str,
+    pub group: str = "",
+    pub description: Option<str> = .None,
+    pub commit: str = "",
+    pub branch: str = "",
+    pub archived: bool = false,
+    pub license: Option<str> = .None,
+    pub stars: u64 = 0,
+    pub pushedAt: str = "",
+}
+
+@derive(std.Json)
+pub struct Watch {
+    pub date: str = "",
+    pub repos: Vec<WatchRepo> = [],
+}
+
+/// What the scout concluded about one repo at one commit.
+@derive(std.Json, Eq)
+pub struct Verdict {
+    pub slug: str,
+    pub commit: str,
+    /// "program", "library", "workspace", "no-package", "skip:<reason>", "error:<detail>"
+    pub kind: str,
+    /// For programs: true when it depends on Blood's window package (pkg/ui).
+    pub desktop: bool = false,
+}
+
+@derive(std.Json)
+pub struct ScoutState {
+    pub verdicts: Vec<Verdict> = [],
+}
+
+@derive(std.Json, Eq)
+pub struct UpdateProposal {
+    pub id: str,
+    pub from: str,
+    pub to: str,
+}
+
+@derive(std.Json, Eq)
+pub struct SkipCount { pub why: str, pub n: u64 }
+
+@derive(std.Json)
+pub struct ScoutReport {
+    pub date: str = "",
+    pub repos: u64 = 0,
+    pub read_now: u64 = 0,
+    pub programs: Vec<str> = [],
+    pub skipped: Vec<SkipCount> = [],
+    pub updates: Vec<UpdateProposal> = [],
+}
+
+pub fn Verdict.is_program(v: Verdict) -> bool { v.kind == "program" }
+
+/// Why a Blood Watch repo is not even read, or "" when it should be. Uses only the snapshot.
+pub fn prefilter(r: WatchRepo, listed: Vec<str>) -> str {
+    if r.group != "community" { return "skip:core" }
+    if r.archived { return "skip:archived" }
+    if r.commit.len() != 40 { return "skip:no-commit" }
+    let lic = r.license ?? ""
+    if lic.is_empty() { return "skip:no-licence" }
+    if !drip.core.is_accepted_licence(lic) { return "skip:licence-not-permissive" }
+    if listed.contains(lower(r.name)) { return "skip:listed" }
+    ""
+}
+
+/// Reads a `package.blood` text: a program declares a non-empty `entry`, a workspace has
+/// `Workspace`, anything else is a library. `desktop` when it depends on `ui`.
+pub fn classify(text: str) -> (str, bool) {
+    let t = text.trim()
+    if t.starts_with("Workspace") { return ("workspace", false) }
+    let desktop = text.contains("name: \"ui\"")
+    let i = std.text.find(text, "entry:") ?? 0
+    if i == 0 && !text.starts_with("entry:") { return ("library", false) }
+    // entry: "x.main"  -> a program when the quoted value is not empty
+    let rest = text[i + 6..text.len()].trim_start()
+    if rest.starts_with("\"\"") || !rest.starts_with("\"") { return ("library", false) }
+    ("program", desktop)
+}
+
+fn lower(s: str) -> str { std.text.lower(s) }
+
+fn tidy_id(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    let dash = false
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+        if ok { b.push_byte(c); dash = false } else if !dash && b.len() > 0 { b.push_byte('-'); dash = true }
+    }
+    let out = b.to_str() ?? ""
+    let trimmed = if out.ends_with("-") { out[0..out.len() - 1].clone() } else { out }
+    if trimmed.len() > 40 { trimmed[0..40].clone() } else { trimmed }
+}
+
+/// A catalogue id from a repo name: lower case, other characters become '-', starts with a
+/// letter, at most 40 characters. Taken ids get the owner in front.
+pub fn make_id(slug: str, taken: Vec<str>) -> str {
+    let parts = slug.split("/")
+    let owner = lower(parts[0])
+    let name = lower(if parts.len() > 1 { parts[1] } else { parts[0] })
+    let base = tidy_id(name)
+    let first_ok = base.len() > 0 && base.byte(0) >= 'a' && base.byte(0) <= 'z'
+    let id = if first_ok { base } else { tidy_id("blood-$name") }
+    if !taken.contains(id) && drip.core.is_valid_id(id) { return id }
+    tidy_id("$owner-$name")
+}
+
+fn toml_str(s: str) -> str { "\"${s.replace("\\", "\\\\").replace("\"", "\\\"")}\"" }
+
+/// The proposed catalogue entry for a program found by the scout.
+pub fn entry_toml(id: str, r: WatchRepo, desktop: bool) -> str {
+    let desc = (r.description ?? "").replace("\n", " ").trim().clone()
+    let summary = if desc.is_empty() { "No description on GitHub yet" } else if desc.len() > 120 { "${desc[0..117]}..." } else { desc }
+    "id = ${toml_str(id)}\nname = ${toml_str(r.name.split("/")[1])}\nsummary = ${toml_str(summary)}\nrepo = ${toml_str("https://github.com/${r.name}")}\ncommit = ${toml_str(r.commit)}\nentry = \"\"\nkind = ${toml_str(if desktop { "desktop" } else { "terminal" })}\nplatforms = [\"linux-x64\", \"windows-x64\", \"macos-arm64\"]\nlicence = ${toml_str(r.license ?? "")}\ncategories = []\nlisted_by = \"community\"\n"
+}
+
+fn raw_file(slug: str, commit: str, path: str, token: str) -> (u16, str) needs { http.Client } {
+    let res: Option<http.ClientResponse> = try api_get_raw("/repos/$slug/contents/$path?ref=$commit", token)
+    match res {
+        .Some(r) => (r.status, std.text.from_utf8(r.body) ?? ""),
+        .None => (0u16, ""),
+    }
+}
+
+/// GET with the raw media type, so the API returns the file itself (no base64).
+fn api_get_raw(path: str, token: str) -> http.ClientResponse needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let req = http.ClientRequest.get("https://api.github.com$path")
+        .with_header("Accept", "application/vnd.github.raw+json")?
+        .with_header("User-Agent", "drip-cat")?
+    let req2 = if token.is_empty() { req } else { req.with_header("Authorization", "Bearer $token")? }
+    http.Client.execute(req2)?
+}
+
+/// Reads one repo's `package.blood` at its snapshot commit and classifies it.
+pub fn read_verdict(r: WatchRepo, token: str) -> Verdict needs { http.Client } {
+    let (status, text) = raw_file(r.name, r.commit, "package.blood", token)
+    if status == 404 { return Verdict { slug: r.name.clone(), commit: r.commit.clone(), kind: "no-package" } }
+    if status != 200 { return Verdict { slug: r.name.clone(), commit: r.commit.clone(), kind: "error:http-$status" } }
+    let (kind, desktop) = classify(text)
+    Verdict { slug: r.name.clone(), commit: r.commit.clone(), kind, desktop }
+}
+
+/// Saves the README of a program at its commit as `<out>/<id>/<id>.readme.md`; false if none.
+pub fn save_scout_readme(out: str, id: str, r: WatchRepo, token: str) -> bool needs { http.Client, std.sys.Fs } fails { std.sys.IoError } {
+    let (status, text) = raw_file(r.name, r.commit, "README.md", token)
+    if status != 200 || text.is_empty() { return false }
+    std.sys.Fs.make_dir_all(std.path.join(out, id))?
+    std.sys.Fs.write(std.path.join(std.path.join(out, id), readme_name(id)), cap_readme(std.bytes.of_str(text), README_MAX, "https://github.com/${r.name}"))?
+    true
+}
+
+fn count(mut counts: Vec<SkipCount>, key: str) {
+    for i in 0..counts.len() {
+        if counts[i].why == key { counts[i].n += 1; return }
+    }
+    counts.push(SkipCount { why: key.clone(), n: 1 })
+}
+
+/// One scout pass. Writes proposed entries to `<out>/apps/`, READMEs to `<out>/<id>/`, the
+/// report to `<out>/scout.json`, and the updated verdicts to `state_file`. At most `max_reads`
+/// repos are read from GitHub per run (the rest wait for the next run).
+pub fn scout(apps_dir: str, watch: Watch, state_file: str, out: str, token: str, max_reads: u64) -> ScoutReport
+    needs { http.Client, std.sys.Fs } fails { std.sys.IoError } {
+    let (entries, _) = load_entries(apps_dir)?
+    let listed: Vec<str> = []
+    let taken: Vec<str> = []
+    for e in entries { listed.push(lower(e.repo_slug())); taken.push(e.id.clone()) }
+
+    let state = if std.sys.Fs.exists(state_file) ?? false {
+        std.json.decode<ScoutState>(std.sys.Fs.read_text(state_file) ?? "{}") ?? ScoutState {}
+    } else { ScoutState {} }
+    let known: Vec<Verdict> = state.verdicts.clone()
+
+    let report = ScoutReport { date: watch.date.clone(), repos: watch.repos.len() }
+    let next: Vec<Verdict> = []
+    std.sys.Fs.make_dir_all(std.path.join(out, "apps"))?
+
+    // Updates for listed apps: Blood Watch has a newer commit than the catalogue.
+    for e in entries {
+        for r in watch.repos {
+            if lower(r.name) == lower(e.repo_slug()) && r.commit.len() == 40 && r.commit != e.commit && e.path.is_empty() {
+                report.updates.push(UpdateProposal { id: e.id.clone(), from: e.commit.clone(), to: r.commit.clone() })
+            }
+        }
+    }
+
+    for r in watch.repos {
+        let skip = prefilter(r, listed)
+        if !skip.is_empty() { count(mut report.skipped, skip); continue }
+        let prior: Option<Verdict> = .None
+        for v in known { if v.slug == r.name && v.commit == r.commit { prior = .Some(v.clone()) } }
+        let v = match prior {
+            .Some(p) => p,
+            .None => {
+                if report.read_now >= max_reads { count(mut report.skipped, "later:read-limit"); continue }
+                report.read_now += 1
+                read_verdict(r, token)
+            },
+        }
+        next.push(v.clone())
+        if !v.is_program() { count(mut report.skipped, v.kind); continue }
+        let id = make_id(r.name, taken)
+        taken.push(id.clone())
+        std.sys.write_text(std.path.join(std.path.join(out, "apps"), "$id.toml"), entry_toml(id, r, v.desktop))?
+        let _ = save_scout_readme(out, id, r, token)?
+        report.programs.push(id.clone())
+    }
+    std.sys.write_text(state_file, std.json.encode(ScoutState { verdicts: next }))?
+    std.sys.write_text(std.path.join(out, "scout.json"), std.json.encode(report))?
+    report
+}
