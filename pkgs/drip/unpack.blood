@@ -1,0 +1,58 @@
+namespace drip
+
+// Unpacking an app archive. Archives come from the build server, but drip still treats them as
+// hostile: only plain files and folders, no absolute paths, no `..`, a size cap.
+
+pub const MAX_UNPACKED: u64 = 1024 * 1024 * 1024
+
+pub struct Unpacked { pub path: str, pub bytes: Vec<u8>, pub executable: bool }
+
+/// A relative path that stays inside the folder it is unpacked into.
+pub fn is_safe_path(p: str) -> bool {
+    if p.is_empty() || p.starts_with("/") || p.starts_with("\\") || p.contains(":") || p.contains("\\") { return false }
+    for part in p.split("/") { if part == ".." { return false } }
+    true
+}
+
+/// The regular files inside a .tar.gz, refusing anything unsafe.
+pub fn unpack(gz: [u8]) -> Vec<Unpacked> fails { DripError } {
+    let raw = std.compress.gzip.decompress(gz, MAX_UNPACKED) catch {
+        _ => fail oops("the download is not a valid .tar.gz archive"),
+    }
+    let files: Vec<Unpacked> = []
+    let r = tar.Reader.new()
+    r.push(raw)
+    r.finish()
+    let in_file = false
+    let cur_path = ""
+    let cur_exec = false
+    let cur_bytes: Vec<u8> = []
+    loop {
+        let step = r.next() catch { _ => fail oops("the archive is damaged") }
+        match step {
+            .Entry { header } => {
+                if !is_safe_path(header.path) { fail oops("the archive holds an unsafe path: ${header.path}") }
+                match header.kind {
+                    .Regular => {
+                        in_file = true
+                        cur_path = header.path.clone()
+                        cur_exec = header.mode & 73 != 0
+                        cur_bytes = []
+                    },
+                    .Directory => in_file = false,
+                    _ => fail oops("the archive holds a link (${header.path}); drip only installs plain files"),
+                }
+            },
+            .Data { at, len } => {
+                if in_file { for b in r.buffer()[at..at + len] { cur_bytes.push(b) } }
+            },
+            .EntryEnd => {
+                if in_file { files.push(Unpacked { path: cur_path.clone(), bytes: std.mem.take(mut cur_bytes), executable: cur_exec }) }
+                in_file = false
+            },
+            .End => break,
+            .NeedMore => fail oops("the archive is cut short"),
+        }
+    }
+    files
+}

@@ -1,0 +1,112 @@
+namespace drip
+
+// drip: install Blood apps.
+
+/// Where the signed app list lives. `DRIP_INDEX_URL` overrides it (mirrors, tests).
+pub const DEFAULT_INDEX_URL: str = "https://github.com/KeyganTheGreat/drip-catalogue/releases/latest/download/index.json"
+
+/// Public key that must have signed the app list. Development key until Phase 6 replaces it
+/// with the production key.
+pub const PUBLIC_KEY: str = "f069fb8334951d6e25ee7f10669b71567969db368467ce7547592b15cb1867c7"
+
+const USAGE: str = """
+usage:
+  drip refresh              download the latest app list (checks its signature)
+  drip search [words]       find apps
+  drip info <app>           details and safety facts for one app
+  drip install <app>...     install apps
+  drip list                 installed apps
+  drip update [<app>...]    update apps (all when none named)
+  drip rollback <app>       go back to the version before the last update
+  drip remove <app>...      uninstall apps
+"""
+
+fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$s\n") ?? () }
+
+fn show_app(a: drip.core.IndexApp, platform: drip.core.Platform) needs { std.sys.Stdio } {
+    let avail = if a.build_for(platform).is_some() { "" } else { "  (not available for ${platform.name()})" }
+    say("${a.id}  ${a.summary}$avail")
+}
+
+fn cmd_info(ix: drip.core.Index, id: str, platform: drip.core.Platform) needs { std.sys.Stdio } fails { DripError } {
+    let .Some(a) = ix.find(id) else { fail oops("no app named \"$id\"") }
+    say(a.name)
+    say("  ${a.summary}")
+    say("  source:    ${a.repo}")
+    say("  commit:    ${a.commit}")
+    say("  licence:   ${a.licence}")
+    say("  listed by: ${if a.listed_by == "author" { "its author" } else { "the community (not its author)" }}")
+    say("  built with Blood ${ix.blood}")
+    for b in a.builds {
+        if b.status == "ok" { say("  ${b.platform}: ${b.size} bytes, sha256 ${b.sha256}") } else { say("  ${b.platform}: build failed") }
+    }
+    say("  This is a native program. It runs with your user's permissions; drip cannot sandbox it.")
+}
+
+fn cmd_list(l: Layout) needs { std.sys.Fs, std.sys.Stdio } fails { DripError } {
+    let st = load_state(l)?
+    if st.apps.is_empty() { say("nothing installed"); return }
+    for a in st.apps {
+        let prev = if a.previous_commit.is_empty() { "" } else { "  (can roll back to ${short(a.previous_commit)})" }
+        say("${a.id}  ${short(a.commit)}$prev")
+    }
+}
+
+fn path_hint(l: Layout) needs { std.sys.Env, std.sys.Stdio } {
+    let path = std.sys.Env.var("PATH") ?? ""
+    if !path.contains(l.bin) { say("note: ${l.bin} is not on your PATH; add it to run apps by name") }
+}
+
+fn run(a: Vec<str>) -> u8 needs { http.Client, std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { DripError } {
+    if a.is_empty() { std.sys.Stdio.eprintln(USAGE); return 2 }
+    let l = default_layout()?
+    let src = Source { index_url: std.sys.Env.var("DRIP_INDEX_URL") ?? DEFAULT_INDEX_URL, public_key: PUBLIC_KEY }
+    let platform = drip.core.this_platform()
+    let c = a[0]
+    let rest = a.slice(1, a.len())
+
+    if c == "refresh" {
+        let ix = refresh(l, src)?
+        say("app list ${ix.serial}: ${ix.apps.len()} apps, signature valid")
+        return 0
+    }
+    if c == "list" { cmd_list(l)?; return 0 }
+    if c == "rollback" && rest.len() == 1 { say(rollback(l, rest[0], platform)?); return 0 }
+    if c == "remove" && !rest.is_empty() {
+        for id in rest { say(remove(l, id, platform)?) }
+        return 0
+    }
+
+    // Everything below reads the app list; fetch it once if there is no cached copy.
+    let ix = if exists(l.index_file()) { cached_index(l, src)? } else { refresh(l, src)? }
+    if c == "search" {
+        let hits = search(ix, std.text.join(rest, " "))
+        for h in hits { show_app(h, platform) }
+        if hits.is_empty() { say("no apps match") }
+        return 0
+    }
+    if c == "info" && rest.len() == 1 { cmd_info(ix, rest[0], platform)?; return 0 }
+    if c == "install" && !rest.is_empty() {
+        for id in rest { say(install(l, ix, id, platform)?) }
+        path_hint(l)
+        return 0
+    }
+    if c == "update" {
+        let fresh = refresh(l, src)?
+        let ids: Vec<str> = []
+        if rest.is_empty() { for x in load_state(l)?.apps { ids.push(x.id.clone()) } } else { ids = rest }
+        if ids.is_empty() { say("nothing installed") }
+        for id in ids { say(update(l, fresh, id, platform)?) }
+        return 0
+    }
+    std.sys.Stdio.eprintln(USAGE)
+    2
+}
+
+pub fn main() -> u8 {
+    provide { http.Client.Host } {
+        run(std.os.args()) catch {
+            DripError { msg } => { std.sys.Stdio.eprintln("drip: $msg"); 1 },
+        }
+    }
+}

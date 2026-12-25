@@ -1,0 +1,93 @@
+namespace drip
+
+// Shared pieces of the drip client: the one error type, folder layout, and file helpers that
+// turn system errors into messages a user can act on.
+
+/// Every failure the client reports. `msg` is written for the user.
+pub struct DripError { pub msg: str }
+
+pub fn oops(msg: str) -> DripError { DripError { msg: msg.clone() } }
+
+/// Where drip keeps things. `home` holds the index cache, state and apps; `bin` holds launchers.
+pub struct Layout { pub home: str, pub bin: str }
+
+pub fn Layout.apps_dir(l: Layout) -> str { std.path.join(l.home, "apps") }
+pub fn Layout.tmp_dir(l: Layout) -> str { std.path.join(l.home, "tmp") }
+pub fn Layout.state_file(l: Layout) -> str { std.path.join(l.home, "installed.json") }
+pub fn Layout.index_file(l: Layout) -> str { std.path.join(l.home, "index.json") }
+
+/// The default layout for this platform. `DRIP_HOME` and `DRIP_BIN` override it (tests, sandboxes).
+pub fn default_layout() -> Layout needs { std.sys.Env } fails { DripError } {
+    let home_dir = std.sys.home_dir() ?? ""
+    let local = std.sys.Env.var("LOCALAPPDATA") ?? ""
+    let (home, bin) = match drip.core.this_platform() {
+        .WindowsX64 => {
+            if local.is_empty() { fail oops("LOCALAPPDATA is not set") }
+            (std.path.join(local, "drip"), std.path.join(std.path.join(local, "drip"), "bin"))
+        },
+        .MacosArm64 => (std.path.join(home_dir, "Library/Application Support/drip"), std.path.join(home_dir, ".local/bin")),
+        .LinuxX64 => {
+            let data = std.sys.Env.var("XDG_DATA_HOME") ?? std.path.join(home_dir, ".local/share")
+            (std.path.join(data, "drip"), std.path.join(home_dir, ".local/bin"))
+        },
+    }
+    if home_dir.is_empty() && drip.core.this_platform() != .WindowsX64 { fail oops("cannot find your home folder") }
+    Layout { home: std.sys.Env.var("DRIP_HOME") ?? home, bin: std.sys.Env.var("DRIP_BIN") ?? bin }
+}
+
+fn io_msg(kind: std.sys.IoKind, path: str) -> str {
+    let why = match kind {
+        .NotFound => "not found",
+        .Denied => "permission denied",
+        .Exists => "already exists",
+        .NotDir => "not a folder",
+        .IsDir => "is a folder",
+        .Invalid => "invalid path",
+        .Other { code } => "system error $code",
+        _ => "failed",
+    }
+    "$path: $why"
+}
+
+pub fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { DripError } {
+    std.sys.Fs.read(path) catch { std.sys.IoError { kind, path: p } => fail oops("cannot read ${io_msg(kind, p)}") }
+}
+
+pub fn exists(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(path) ?? false
+}
+
+pub fn make_dirs(path: str) needs { std.sys.Fs } fails { DripError } {
+    std.sys.Fs.make_dir_all(path) catch { std.sys.IoError { kind, path: p } => fail oops("cannot create ${io_msg(kind, p)}") }
+}
+
+pub fn remove_tree(path: str) needs { std.sys.Fs } fails { DripError } {
+    if !exists(path) { return }
+    std.sys.Fs.remove_tree(path) catch { std.sys.IoError { kind, path: p } => fail oops("cannot remove ${io_msg(kind, p)}") }
+}
+
+pub fn remove_file(path: str) needs { std.sys.Fs } fails { DripError } {
+    if !exists(path) { return }
+    std.sys.Fs.remove(path) catch { std.sys.IoError { kind, path: p } => fail oops("cannot remove ${io_msg(kind, p)}") }
+}
+
+pub fn rename(from: str, to: str) needs { std.sys.Fs } fails { DripError } {
+    std.sys.Fs.rename(from, to) catch { std.sys.IoError { kind, path: p } => fail oops("cannot move ${io_msg(kind, p)}") }
+}
+
+/// Writes `bytes` to `path` through a temporary file and a rename, so readers never see half a file.
+pub fn write_atomic(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { DripError } {
+    let tmp = "$path.tmp"
+    std.sys.Fs.write(tmp, bytes) catch { std.sys.IoError { kind, path: p } => fail oops("cannot write ${io_msg(kind, p)}") }
+    rename(tmp, path)?
+}
+
+/// Creates a new file with the given permission bits (ignored on Windows).
+pub fn write_new_file(path: str, bytes: [u8], mode: u32) needs { std.sys.Fs } fails { DripError } {
+    try {
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, mode)?
+        let written = try std.sys.Fs.write_all(fd, bytes)
+        std.sys.Fs.close(move fd)?
+        written?
+    } catch { std.sys.IoError { kind, path: p } => fail oops("cannot write ${io_msg(kind, p)}") }
+}

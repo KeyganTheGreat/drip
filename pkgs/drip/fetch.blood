@@ -1,0 +1,23 @@
+namespace drip
+
+// Downloads. `https://` goes over Blood's HTTP client (following GitHub's release redirects);
+// `file://` reads a local folder, for offline mirrors and tests.
+
+pub fn fetch(url: str, max_bytes: u64) -> Vec<u8> needs { http.Client, std.sys.Fs } fails { DripError } {
+    if url.starts_with("file://") {
+        let path = url.replace("file://", "")
+        let bytes = read_file(path)?
+        if bytes.len() > max_bytes { fail oops("$url is larger than expected") }
+        return bytes
+    }
+    if !url.starts_with("https://") { fail oops("refusing $url: only https:// and file:// are allowed") }
+    let req = http.ClientRequest.get(url)
+        .with_max_response_bytes(max_bytes)
+        .with_timeout(http.ClientTimeout { total_ms: 300_000 })
+    let resp = http.execute_with_redirects(req, http.RedirectConfig {}) catch {
+        http.ClientError.Request { .. } => fail oops("could not download $url (network)"),
+        http.ClientError.Response { status, .. } => fail oops("could not download $url (HTTP $status)"),
+    }
+    if resp.status != 200 { fail oops("could not download $url (HTTP ${resp.status})") }
+    resp.body
+}

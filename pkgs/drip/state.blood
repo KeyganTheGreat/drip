@@ -1,0 +1,59 @@
+namespace drip
+
+// What is installed, kept in <home>/installed.json. Folders are stored relative to <home>.
+
+@derive(std.Json, Eq)
+pub struct InstalledApp {
+    pub id: str,
+    pub commit: str,
+    pub platform: str,
+    pub sha256: str,
+    /// Folder holding this version, relative to home: apps/<id>/<commit12>.
+    pub dir: str,
+    /// File name of the program inside `dir`.
+    pub exe: str,
+    /// The version before the last update, kept for `drip rollback`; "" when there is none.
+    pub previous_commit: str = "",
+    pub previous_dir: str = "",
+    pub previous_sha256: str = "",
+}
+
+@derive(std.Json, Eq)
+pub struct State {
+    /// Highest index serial ever accepted; an older index is refused.
+    pub last_serial: u64 = 0,
+    pub apps: Vec<InstalledApp> = [],
+}
+
+pub fn State.find(s: State, id: str) -> Option<InstalledApp> {
+    for a in s.apps { if a.id == id { return .Some(a.clone()) } }
+    .None
+}
+
+pub fn State.put(mut s: State, move app: InstalledApp) {
+    let kept: Vec<InstalledApp> = []
+    for a in s.apps { if a.id != app.id { kept.push(a.clone()) } }
+    kept.push(move app)
+    kept.sort_by { a, b => a.id.cmp(b.id) }
+    s.apps = kept
+}
+
+pub fn State.drop(mut s: State, id: str) {
+    let kept: Vec<InstalledApp> = []
+    for a in s.apps { if a.id != id { kept.push(a.clone()) } }
+    s.apps = kept
+}
+
+pub fn load_state(l: Layout) -> State needs { std.sys.Fs } fails { DripError } {
+    if !exists(l.state_file()) { return State {} }
+    let text = std.text.from_utf8(read_file(l.state_file())?) catch { _ => fail oops("installed.json is not text") }
+    std.json.decode<State>(text) catch { _ => fail oops("installed.json is damaged; move it away to start over") }
+}
+
+pub fn save_state(l: Layout, s: State) needs { std.sys.Fs } fails { DripError } {
+    make_dirs(l.home)?
+    write_atomic(l.state_file(), std.bytes.of_str(std.json.encode(s)))?
+}
+
+/// First 12 characters of a commit, used as the version folder name.
+pub fn short(commit: str) -> str { if commit.len() > 12 { commit[0..12].clone() } else { commit.clone() } }

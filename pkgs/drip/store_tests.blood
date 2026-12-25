@@ -1,0 +1,161 @@
+namespace drip
+
+// End-to-end tests on a real temporary folder: a fake "server" folder served over file://,
+// signed with the RFC 8032 test key.
+
+const SEED: str = "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"
+const PUB: str = "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"
+const C1: str = "1111111111111111111111111111111111111111"
+const C2: str = "2222222222222222222222222222222222222222"
+
+fn tgz(name: str, bytes: [u8], mode: u32) -> Vec<u8> {
+    let out: Vec<u8> = []
+    // Path validation off so tests can build hostile archives on purpose.
+    let w = tar.Writer.for_format(.Pax, tar.Options { validate_paths: false })
+    let h = tar.Header.file(name, bytes.len())
+    h.mode = mode
+    w.write_entry(h, bytes, mut out) ?? ()
+    w.finish(mut out) ?? ()
+    std.compress.gzip.compress(out)
+}
+
+/// Publishes `tool` at `commit` with serial `serial` into <root>/server. `corrupt` flips the
+/// archive after signing (a tampered download).
+fn publish(root: str, serial: u64, commit: str, body: str, corrupt: bool) -> Source needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let server = std.path.join(root, "server")
+    std.sys.Fs.make_dir_all(server)?
+    let p = drip.core.this_platform()
+    let archive = tgz(exe_name("tool", p), std.bytes.of_str(body), 493)
+    let file = "tool-${short(commit)}.tar.gz"
+    let build = drip.core.Build {
+        platform: p.name(), status: "ok", file: file.clone(), url: "file://${std.path.join(server, file)}",
+        sha256: std.enc.hex_32(std.crypto.sha256(archive)), size: archive.len(),
+    }
+    let stored = if corrupt { std.bytes.of_str("x".repeat(archive.len())) } else { archive }
+    std.sys.Fs.write(std.path.join(server, file), stored)?
+    let ix = drip.core.Index {
+        serial, blood: "0.0.22",
+        apps: [drip.core.IndexApp {
+            id: "tool", name: "tool", summary: "A test tool", repo: "https://github.com/a/tool", commit: commit.clone(),
+            licence: "MIT", kind: "terminal", listed_by: "author", builds: [build],
+        }],
+    }
+    let text = std.json.encode(ix)
+    std.sys.write_text(std.path.join(server, "index.json"), text)?
+    std.sys.write_text(std.path.join(server, "index.json.sig"), drip.core.sign_hex(SEED, std.bytes.of_str(text))?)?
+    Source { index_url: "file://${std.path.join(server, "index.json")}", public_key: PUB }
+}
+
+fn layout(root: str) -> Layout { Layout { home: std.path.join(root, "home"), bin: std.path.join(root, "bin") } }
+
+test "install, update, rollback and remove leave nothing behind" {
+    provide { http.Client.Host } {
+        let t = std.r#test.TempDir.with_prefix("drip-e2e")?
+        defer t.close_quiet()
+        let root = t.path()
+        let l = layout(root)
+        let p = drip.core.this_platform()
+
+        let src = publish(root, 1, C1, "v1", false)?
+        let ix = refresh(l, src)?
+        assert install(l, ix, "tool", p)?.starts_with("installed tool")
+        let exe = std.path.join(std.path.join(l.home, "apps/tool/${short(C1)}"), exe_name("tool", p))
+        assert std.sys.Fs.read_text(exe)? == "v1"
+        assert exists(std.path.join(l.bin, if p == .WindowsX64 { "tool.cmd" } else { "tool" }))
+        assert install(l, ix, "tool", p)?.contains("already installed")
+
+        let src2 = publish(root, 2, C2, "v2", false)?
+        let ix2 = refresh(l, src2)?
+        assert update(l, ix2, "tool", p)?.starts_with("updated tool")
+        let st = load_state(l)?
+        let .Some(cur) = st.find("tool") else { assert false; return }
+        assert cur.commit == C2 && cur.previous_commit == C1
+
+        assert rollback(l, "tool", p)?.starts_with("rolled tool back")
+        assert load_state(l)?.find("tool").map { move x => x.commit } == .Some(C1)
+
+        assert remove(l, "tool", p)?.starts_with("removed tool")
+        assert !exists(std.path.join(l.home, "apps/tool"))
+        assert std.sys.Fs.list(l.bin)?.is_empty()
+        assert load_state(l)?.apps.is_empty()
+    }
+}
+
+test "a tampered download installs nothing" {
+    provide { http.Client.Host } {
+        let t = std.r#test.TempDir.with_prefix("drip-bad")?
+        defer t.close_quiet()
+        let l = layout(t.path())
+        let p = drip.core.this_platform()
+        let ix = refresh(l, publish(t.path(), 1, C1, "v1", true)?)?
+        let failed = try install(l, ix, "tool", p)
+        assert failed.is_err()
+        assert !exists(std.path.join(l.home, "apps/tool"))
+        assert !exists(std.path.join(l.bin, "tool"))
+        assert load_state(l)?.apps.is_empty()
+    }
+}
+
+test "a changed index or a wrong key is refused before anything is cached" {
+    provide { http.Client.Host } {
+        let t = std.r#test.TempDir.with_prefix("drip-sig")?
+        defer t.close_quiet()
+        let l = layout(t.path())
+        let src = publish(t.path(), 1, C1, "v1", false)?
+        let ix_path = std.path.join(std.path.join(t.path(), "server"), "index.json")
+        let text = std.sys.Fs.read_text(ix_path)?
+        std.sys.write_text(ix_path, text.replace("A test tool", "A nice tool"))?
+        assert (try refresh(l, src)).is_err()
+        assert !exists(l.index_file())
+        std.sys.write_text(ix_path, text)?
+        let wrong = Source { index_url: src.index_url.clone(), public_key: PUB.replace("3d40", "3d41") }
+        assert (try refresh(l, wrong)).is_err()
+        assert refresh(l, src)?.serial == 1
+    }
+}
+
+test "an older app list is refused after a newer one was seen" {
+    provide { http.Client.Host } {
+        let t = std.r#test.TempDir.with_prefix("drip-replay")?
+        defer t.close_quiet()
+        let l = layout(t.path())
+        assert refresh(l, publish(t.path(), 5, C1, "v1", false)?)?.serial == 5
+        assert (try refresh(l, publish(t.path(), 4, C1, "v1", false)?)).is_err()
+        assert load_state(l)?.last_serial == 5
+    }
+}
+
+test "a launcher drip did not create is never overwritten" {
+    provide { http.Client.Host } {
+        let t = std.r#test.TempDir.with_prefix("drip-clash")?
+        defer t.close_quiet()
+        let l = layout(t.path())
+        let p = drip.core.this_platform()
+        std.sys.Fs.make_dir_all(l.bin)?
+        let mine = std.path.join(l.bin, if p == .WindowsX64 { "tool.cmd" } else { "tool" })
+        std.sys.write_text(mine, "my own script")?
+        let ix = refresh(l, publish(t.path(), 1, C1, "v1", false)?)?
+        assert (try install(l, ix, "tool", p)).is_err()
+        assert std.sys.Fs.read_text(mine)? == "my own script"
+        assert load_state(l)?.apps.is_empty()
+    }
+}
+
+test "unsafe archive paths are refused" {
+    assert is_safe_path("tool") && is_safe_path("share/data.txt")
+    for bad in ["/etc/passwd", "../x", "a/../../x", "C:\\x", "a\\b", ""] { assert !is_safe_path(bad) }
+    let evil = tgz("../evil", b"x", 493)
+    assert evil.len() > 0
+    assert (try unpack(evil)).is_err()
+}
+
+test "search matches words in id, summary and categories, ignoring case" {
+    let ix = drip.core.Index { serial: 1, blood: "0.0.22", apps: [
+        drip.core.IndexApp { id: "btree", name: "btree", summary: "Directory TREES", repo: "", commit: "", licence: "MIT", kind: "terminal", listed_by: "community", categories: ["files"] },
+        drip.core.IndexApp { id: "bless", name: "bless", summary: "Pager", repo: "", commit: "", licence: "MIT", kind: "terminal", listed_by: "community", categories: ["text"] },
+    ] }
+    assert search(ix, "trees").len() == 1
+    assert search(ix, "TEXT").len() == 1
+    assert search(ix, "").len() == 2
+    assert search(ix, "zzz").is_empty()
+}

@@ -1,0 +1,184 @@
+namespace drip
+
+// The store: refresh the signed index, then install, update, roll back and remove apps.
+// Every change is staged in <home>/tmp and moved into place in one rename, and installed.json
+// is only written after the files are in place, so a failure leaves the previous state intact.
+
+pub const MAX_INDEX: u64 = 16 * 1024 * 1024
+
+pub struct Source { pub index_url: str, pub public_key: str }
+
+fn verify_and_parse(src: Source, text_bytes: [u8], sig_bytes: [u8]) -> drip.core.Index fails { DripError } {
+    let sig = std.text.from_utf8_slice(sig_bytes) catch { _ => fail oops("the index signature is not text") }
+    if !drip.core.verify_hex(src.public_key, text_bytes, sig) {
+        fail oops("the app list failed its signature check: it was changed or not signed with drip's key. Nothing was installed.")
+    }
+    let text = std.text.from_utf8_slice(text_bytes) catch { _ => fail oops("the app list is not text") }
+    std.json.decode<drip.core.Index>(text) catch { _ => fail oops("the app list is signed but cannot be read; update drip") }
+}
+
+/// Downloads the index and its signature, verifies both, refuses an older index than one already
+/// accepted, and caches it.
+pub fn refresh(l: Layout, src: Source) -> drip.core.Index needs { http.Client, std.sys.Fs } fails { DripError } {
+    let text = fetch(src.index_url, MAX_INDEX)?
+    let sig = fetch("${src.index_url}.sig", 1024)?
+    let ix = verify_and_parse(src, text, sig)?
+    let st = load_state(l)?
+    if ix.serial < st.last_serial {
+        fail oops("the server sent an older app list (number ${ix.serial}) than one already seen (${st.last_serial}). Refusing it, as it could be a replay.")
+    }
+    make_dirs(l.home)?
+    write_atomic(l.index_file(), text)?
+    write_atomic("${l.index_file()}.sig", sig)?
+    st.last_serial = ix.serial
+    save_state(l, st)?
+    ix
+}
+
+/// The cached index, verified again from disk (a cached file is never trusted blindly).
+pub fn cached_index(l: Layout, src: Source) -> drip.core.Index needs { std.sys.Fs } fails { DripError } {
+    if !exists(l.index_file()) { fail oops("no app list yet: run `drip refresh`") }
+    verify_and_parse(src, read_file(l.index_file())?, read_file("${l.index_file()}.sig")?)?
+}
+
+/// ASCII lower-case; other characters are kept as they are.
+pub fn lower(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        b.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+    }
+    b.to_str() ?? s.clone()
+}
+
+/// Apps whose id, name, summary or category contains `term` (case-insensitive). Empty term: all.
+pub fn search(ix: drip.core.Index, term: str) -> Vec<drip.core.IndexApp> {
+    let t = lower(term)
+    let hits: Vec<drip.core.IndexApp> = []
+    for a in ix.apps {
+        let hay0 = "${a.id} ${a.name} ${a.summary} ${std.text.join(a.categories, " ")}"
+        let hay = lower(hay0)
+        if t.is_empty() || hay.contains(t) { hits.push(a.clone()) }
+    }
+    hits
+}
+
+pub fn exe_name(id: str, platform: drip.core.Platform) -> str {
+    if platform == .WindowsX64 { "$id.exe" } else { id.clone() }
+}
+
+fn launcher_path(l: Layout, id: str, platform: drip.core.Platform) -> str {
+    if platform == .WindowsX64 { std.path.join(l.bin, "$id.cmd") } else { std.path.join(l.bin, id) }
+}
+
+/// Points the launcher for `id` at `exe_path`, replacing only a launcher drip made itself.
+fn link_launcher(l: Layout, id: str, exe_path: str, platform: drip.core.Platform, ours: bool) needs { std.sys.Fs } fails { DripError } {
+    make_dirs(l.bin)?
+    let path = launcher_path(l, id, platform)
+    // A dangling symlink does not "exist", so also ask whether it is a link.
+    let is_link = try std.sys.Fs.read_link(path)
+    let present = exists(path) || is_link.is_ok()
+    if present && !ours { fail oops("$path already exists and drip did not create it; not overwriting it") }
+    remove_file(path)?
+    if platform == .WindowsX64 {
+        write_new_file(path, std.bytes.of_str("@\"$exe_path\" %*\r\n"), 420)?
+    } else {
+        std.sys.Fs.symlink(exe_path, path) catch { std.sys.IoError { path, .. } => fail oops("cannot create the launcher $path") }
+    }
+}
+
+/// Downloads, checks and unpacks one build into apps/<id>/<commit12>. Returns the folder,
+/// relative to home.
+fn place_build(l: Layout, app: drip.core.IndexApp, b: drip.core.Build, platform: drip.core.Platform) -> str
+    needs { http.Client, std.sys.Fs } fails { DripError } {
+    let bytes = fetch(b.url, b.size + 1)?
+    if bytes.len() != b.size { fail oops("${app.id}: download size ${bytes.len()} differs from the signed list (${b.size}). Nothing was installed.") }
+    let sha = std.enc.hex_32(std.crypto.sha256(bytes))
+    if sha != b.sha256 { fail oops("${app.id}: download checksum does not match the signed list. Nothing was installed.") }
+    let files = unpack(bytes)?
+    let exe = exe_name(app.id, platform)
+    let has_exe = false
+    for f in files { if f.path == exe { has_exe = true } }
+    if !has_exe { fail oops("${app.id}: the archive has no program named $exe") }
+
+    let rel = "apps/${app.id}/${short(app.commit)}"
+    let tmp = std.path.join(l.tmp_dir(), "${app.id}-${short(app.commit)}")
+    remove_tree(tmp)?
+    make_dirs(tmp)?
+    for f in files {
+        let dest = std.path.join(tmp, f.path)
+        make_dirs(std.path.parent(dest) ?? tmp)?
+        write_new_file(dest, f.bytes, if f.executable { 493 } else { 420 })?
+    }
+    let final = std.path.join(l.home, rel)
+    remove_tree(final)?
+    make_dirs(std.path.join(l.apps_dir(), app.id))?
+    rename(tmp, final)?
+    rel
+}
+
+fn why_unavailable(app: drip.core.IndexApp, platform: drip.core.Platform) -> str {
+    for b in app.builds {
+        if b.platform == platform.name() { return "${app.id} failed to build for ${platform.name()}: ${b.error}" }
+    }
+    "${app.id} is not built for ${platform.name()}"
+}
+
+pub fn install(l: Layout, ix: drip.core.Index, id: str, platform: drip.core.Platform) -> str
+    needs { http.Client, std.sys.Fs } fails { DripError } {
+    let .Some(app) = ix.find(id) else { fail oops("no app named \"$id\"; try `drip search`") }
+    let st = load_state(l)?
+    if st.find(id) is .Some(cur) {
+        if cur.commit == app.commit { return "$id is already installed and up to date" }
+        fail oops("$id is installed already; use `drip update $id`")
+    }
+    let .Some(b) = app.build_for(platform) else { fail oops(why_unavailable(app, platform)) }
+    let rel = place_build(l, app, b, platform)?
+    let exe = exe_name(id, platform)
+    link_launcher(l, id, std.path.join(std.path.join(l.home, rel), exe), platform, false)?
+    st.put(InstalledApp { id: id.clone(), commit: app.commit.clone(), platform: platform.name(), sha256: b.sha256.clone(), dir: rel, exe })
+    save_state(l, st)?
+    "installed $id (${short(app.commit)}); run it as `$id`"
+}
+
+pub fn update(l: Layout, ix: drip.core.Index, id: str, platform: drip.core.Platform) -> str
+    needs { http.Client, std.sys.Fs } fails { DripError } {
+    let st = load_state(l)?
+    let .Some(cur) = st.find(id) else { fail oops("$id is not installed") }
+    let .Some(app) = ix.find(id) else { return "$id is no longer in the catalogue; keeping your copy (remove it with `drip remove $id`)" }
+    if app.commit == cur.commit { return "$id is up to date" }
+    let .Some(b) = app.build_for(platform) else { fail oops(why_unavailable(app, platform)) }
+    let rel = place_build(l, app, b, platform)?
+    link_launcher(l, id, std.path.join(std.path.join(l.home, rel), cur.exe), platform, true)?
+    if !cur.previous_dir.is_empty() && cur.previous_dir != rel { remove_tree(std.path.join(l.home, cur.previous_dir))? }
+    st.put(InstalledApp {
+        id: id.clone(), commit: app.commit.clone(), platform: platform.name(), sha256: b.sha256.clone(), dir: rel, exe: cur.exe.clone(),
+        previous_commit: cur.commit.clone(), previous_dir: cur.dir.clone(), previous_sha256: cur.sha256.clone(),
+    })
+    save_state(l, st)?
+    "updated $id ${short(cur.commit)} -> ${short(app.commit)} (undo with `drip rollback $id`)"
+}
+
+pub fn rollback(l: Layout, id: str, platform: drip.core.Platform) -> str needs { std.sys.Fs } fails { DripError } {
+    let st = load_state(l)?
+    let .Some(cur) = st.find(id) else { fail oops("$id is not installed") }
+    if cur.previous_dir.is_empty() || !exists(std.path.join(l.home, cur.previous_dir)) { fail oops("$id has no earlier version to go back to") }
+    link_launcher(l, id, std.path.join(std.path.join(l.home, cur.previous_dir), cur.exe), platform, true)?
+    st.put(InstalledApp {
+        id: id.clone(), commit: cur.previous_commit.clone(), platform: cur.platform.clone(), sha256: cur.previous_sha256.clone(),
+        dir: cur.previous_dir.clone(), exe: cur.exe.clone(),
+        previous_commit: cur.commit.clone(), previous_dir: cur.dir.clone(), previous_sha256: cur.sha256.clone(),
+    })
+    save_state(l, st)?
+    "rolled $id back to ${short(cur.previous_commit)}"
+}
+
+pub fn remove(l: Layout, id: str, platform: drip.core.Platform) -> str needs { std.sys.Fs } fails { DripError } {
+    let st = load_state(l)?
+    if st.find(id).is_none() { fail oops("$id is not installed") }
+    remove_file(launcher_path(l, id, platform))?
+    remove_tree(std.path.join(l.apps_dir(), id))?
+    st.drop(id)
+    save_state(l, st)?
+    "removed $id (files it wrote elsewhere, such as settings, were not touched)"
+}
