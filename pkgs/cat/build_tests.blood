@@ -75,3 +75,31 @@ test "the index joins entries with their build results" {
         assert app.build_for(.LinuxX64).is_some() && app.build_for(.WindowsX64).is_none()
     }
 }
+
+test "a README that fits is kept as is" {
+    assert cap_readme(b"# Hi\nthere\n", 100, "https://github.com/x/y") == std.bytes.of_str("# Hi\nthere\n")
+}
+
+test "a long README is cut at a line break with a pointer to the repo" {
+    let out = cap_readme(b"line one\nline two\nline three\n", 14, "https://github.com/x/y")
+    let text = std.bytes.to_str(out)?
+    assert text.starts_with("line one\n\n*README shortened by Drip")
+    assert text.contains("https://github.com/x/y")
+}
+
+test "the README is found in the package folder before the repo root, and indexed" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("src/cli")?
+        std.sys.write_text("src/README.md", "root")?
+        std.sys.write_text("src/cli/readme.md", "package")?
+        assert find_readme("src", "src/cli") == .Some(std.path.join("src/cli", "README.md")) || find_readme("src", "src/cli") == .Some(std.path.join("src/cli", "readme.md"))
+        std.sys.Fs.make_dir_all("out/btree")?
+        std.sys.write_text("out/btree/btree.readme.md", "# btree")?
+        let r = load_readme("out", "btree", "https://example.org/rel")
+        assert r.file == "btree.readme.md"
+        assert r.url == "https://example.org/rel/btree.readme.md"
+        assert r.size == 7
+        assert r.sha256 == std.enc.hex_32(std.crypto.sha256(b"# btree"))
+        assert load_readme("out", "nothere", "u") == drip.core.Readme {}
+    }
+}

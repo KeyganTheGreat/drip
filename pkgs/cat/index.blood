@@ -39,6 +39,10 @@ pub fn make_index(apps_dir: str, out: str, base_url: str, serial: u64, blood: st
     needs { std.sys.Fs } fails { std.sys.IoError } {
     let (entries, skipped) = load_entries(apps_dir)?
     let ix = drip.core.Index { serial, blood: blood.clone() }
-    for e in entries { ix.apps.push(drip.core.IndexApp.from_entry(e, load_builds(out, e.id, base_url))) }
+    for e in entries {
+        let app = drip.core.IndexApp.from_entry(e, load_builds(out, e.id, base_url))
+        app.readme = load_readme(out, e.id, base_url)
+        ix.apps.push(app)
+    }
     (ix, skipped)
 }

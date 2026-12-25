@@ -1,0 +1,57 @@
+namespace drip.cat
+
+// READMEs for app pages (design 3.5). The builder saves the README from the exact catalogue
+// commit as `<out>/<id>/<id>.readme.md`; the index records its URL, SHA-256 and size, so the
+// client can check it like any download and show it offline.
+
+/// Longest README kept, in bytes. Longer ones are cut at a line break with a pointer to the repo.
+pub const README_MAX: u64 = 262144
+
+
+pub fn readme_name(id: str) -> str { "$id.readme.md" }
+
+/// `text` cut to at most `max` bytes at the last line break, with a note saying where the rest is.
+/// Text that fits is returned unchanged.
+pub fn cap_readme(text: [u8], max: u64, repo: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    if text.len() <= max {
+        for b in text { out.push(b) }
+        return out
+    }
+    let cut = match std.bytes.rfind_byte(text[0..max], 10) { .Some(i) => i + 1, .None => max }
+    for b in text[0..cut] { out.push(b) }
+    for b in std.bytes.of_str("\n*README shortened by Drip. The full text is at $repo.*\n") { out.push(b) }
+    out
+}
+
+/// The README inside a checkout: package folder first (`pkg`), then the repo root (`src`).
+pub fn find_readme(src: str, pkg: str) -> Option<str> needs { std.sys.Fs } {
+    for dir in [pkg.clone(), src.clone()] {
+        // Tried in order, first in the package folder and then at the repo root.
+        for name in ["README.md", "readme.md", "Readme.md", "README.markdown", "README"] {
+            let p = std.path.join(dir, name)
+            if std.sys.Fs.exists(p) ?? false { return .Some(p) }
+        }
+    }
+    .None
+}
+
+/// Copies the checkout's README (capped) to `<out>/<id>/<id>.readme.md`. Returns false when the
+/// repo has none; the app page then says so instead of failing the build.
+pub fn save_readme(out: str, e: drip.core.Entry, src: str, pkg: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(path) = find_readme(src, pkg) else { return false }
+    let text = std.sys.Fs.read(path)?
+    std.sys.Fs.write(std.path.join(std.path.join(out, e.id), readme_name(e.id)), cap_readme(text, README_MAX, e.repo))?
+    true
+}
+
+/// The README reference for the index, or the empty default when no README was saved.
+pub fn load_readme(out: str, id: str, base_url: str) -> drip.core.Readme needs { std.sys.Fs } {
+    let path = std.path.join(std.path.join(out, id), readme_name(id))
+    if !(std.sys.Fs.exists(path) ?? false) { return drip.core.Readme {} }
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return drip.core.Readme {} }
+    drip.core.Readme {
+        file: readme_name(id), url: "$base_url/${readme_name(id)}",
+        sha256: std.enc.hex_32(std.crypto.sha256(bytes)), size: bytes.len(),
+    }
+}

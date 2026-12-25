@@ -63,7 +63,7 @@ jobs:
         run: |
           set -euo pipefail
           rel="$PWD/release"; mkdir -p "$rel"
-          cp build/*/windows-x64/*.tar.gz "$rel"/ 2>/dev/null || true
+          cp build/*/windows-x64/*.tar.gz build/*/*.readme.md "$rel"/ 2>/dev/null || true
           ./out/drip-cat.exe index catalogue/apps --out build --serial ${{ github.run_number }} --base-url "file://$(cygpath -m "$rel")"
           cp build/index.json "$rel"/
           umask 077; printf '%s\n' "$DRIP_DEV_KEY" > "$RUNNER_TEMP/key"

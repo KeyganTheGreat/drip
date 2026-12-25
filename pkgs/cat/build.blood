@@ -79,6 +79,9 @@ pub fn build_entry(e: drip.core.Entry, platform: drip.core.Platform, out: str) -
         }
     }
 
+    // Same commit on every platform, so every build writes the same README; the last one wins.
+    save_readme(out, e, src, pkg)?
+
     let exe = if platform == .WindowsX64 { "${e.id}.exe" } else { e.id.clone() }
     let bin = std.path.join(std.path.join(dir, "bin"), exe)
     let args: Vec<str> = ["build"]
