@@ -52,6 +52,17 @@ jobs:
           blood build drip.window.main --release -o out/drip-store.exe
           ls -la out
 
+
+      - name: Put the Drip icon on the programs (rcedit v2.0.0, MIT, pinned by SHA-256)
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/rcedit.exe" https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe
+          echo "3e7801db1a5edbec91b49a24a094aad776cb4515488ea5a4ca2289c400eade2a  $RUNNER_TEMP/rcedit.exe" | sha256sum -c -
+          for f in drip drip-store drip-cat; do
+            "$RUNNER_TEMP/rcedit.exe" "out/$f.exe" --set-icon assets/drip.ico \
+              --set-version-string ProductName Drip --set-version-string FileDescription "Drip, an app store for Blood programs"
+          done
+          ls -la out
       - name: Build the catalogue apps for Windows
         run: ./out/drip-cat.exe build catalogue/apps --all --out build || true
 

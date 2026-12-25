@@ -76,12 +76,12 @@ fn run(a: Vec<str>) -> u8 needs { http.Client, std.sys.Fs, std.sys.Stdio, std.sy
         return 0
     }
     if c == "list" { cmd_list(l)?; return 0 }
-    if c == "version" { say("drip $VERSION"); return 0 }
-    if c == "where" { say(std.sys.Process.self_path() ?? "unknown"); return 0 }
     let exe = std.sys.Process.self_path() catch { std.sys.IoError { .. } => fail oops("cannot find where drip is installed") }
     let exe_dir = dir_of(exe)
     if exe_dir.is_empty() { fail oops("cannot tell which folder drip runs from ($exe)") }
     cleanup_old(exe_dir, platform)
+    if c == "version" { say("drip $VERSION"); return 0 }
+    if c == "where" { say(exe); return 0 }
     if c == "auto" && rest.len() == 1 {
         let home_dir = std.sys.home_dir() ?? ""
         let startup = startup_dir(platform)
