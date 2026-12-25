@@ -22,7 +22,7 @@ runs:
           *.zip) unzip -q "$asset" ;;
           *)     tar -xzf "$asset" ;;
         esac
-        echo "$dir" >> "$GITHUB_PATH"
+        case "$asset" in *.zip) echo "$dir/bin" >> "$GITHUB_PATH" ;; *) echo "$dir" >> "$GITHUB_PATH" ;; esac
     - name: Workaround for anomalyco/blood#229 (Linux only)
       if: runner.os == 'Linux'
       shell: bash
