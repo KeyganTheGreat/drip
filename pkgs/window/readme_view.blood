@@ -1,0 +1,143 @@
+namespace drip.window
+
+// README to blocks the window can draw (design 3.5). Blood's UI draws text, not HTML, so this
+// keeps headings, paragraphs, list items, code blocks and rules, turns links into their text,
+// and drops images, badges and raw HTML.
+
+@derive(Eq)
+pub enum BlockKind { Heading, Para, Bullet, Code, Rule }
+
+@derive(Eq)
+pub struct Block { pub kind: BlockKind, pub level: u64 = 0, pub text: str = "" }
+
+fn push_para(mut out: Vec<Block>, mut para: str) {
+    if !para.trim().is_empty() { out.push(Block { kind: .Para, text: para.trim().clone() }) }
+    para = ""
+}
+
+/// `[text](url)` becomes `text`; `![alt](url)` and HTML tags disappear; `**`, `__` and backticks go.
+pub fn inline_text(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let n = s.len()
+    let i: u64 = 0
+    while i < n {
+        let c = s.byte(i)
+        if c == '!' && i + 1 < n && s.byte(i + 1) == '[' {
+            // Image: skip `![...](...)` (also when it is itself inside a link).
+            let j = i + 2
+            while j < n && s.byte(j) != ']' { j += 1 }
+            if j + 1 < n && s.byte(j + 1) == '(' {
+                let k = j + 2
+                while k < n && s.byte(k) != ')' { k += 1 }
+                i = k + 1
+                continue
+            }
+        }
+        if c == '[' {
+            let j = i + 1
+            let depth: u64 = 1
+            while j < n && depth > 0 {
+                if s.byte(j) == '[' { depth += 1 }
+                if s.byte(j) == ']' { depth -= 1 }
+                if depth > 0 { j += 1 }
+            }
+            if j + 1 < n && s.byte(j + 1) == '(' {
+                let k = j + 2
+                while k < n && s.byte(k) != ')' { k += 1 }
+                let inner = inline_text(s[i + 1..j].clone())
+                for b in std.bytes.of_str(inner) { out.push_byte(b) }
+                i = k + 1
+                continue
+            }
+        }
+        if c == '<' {
+            let j = i + 1
+            while j < n && s.byte(j) != '>' { j += 1 }
+            if j < n { i = j + 1; continue }
+        }
+        if c == '`' { i += 1; continue }
+        if (c == '*' || c == '_') && i + 1 < n && s.byte(i + 1) == c { i += 2; continue }
+        out.push_byte(c)
+        i += 1
+    }
+    let text = out.to_str() ?? s.clone()
+    text.trim().clone()
+}
+
+fn heading_level(line: str) -> u64 {
+    let n: u64 = 0
+    while n < line.len() && line.byte(n) == '#' { n += 1 }
+    if n > 0 && n <= 6 && n < line.len() && line.byte(n) == ' ' { n } else { 0 }
+}
+
+fn is_rule(t: str) -> bool { t == "---" || t == "***" || t == "___" }
+
+fn bullet_text(t: str) -> Option<str> {
+    if t.starts_with("- ") || t.starts_with("* ") || t.starts_with("+ ") { return .Some(t[2..t.len()].clone()) }
+    // Numbered item: digits, then ". " or ") ".
+    let i: u64 = 0
+    while i < t.len() && t.byte(i) >= '0' && t.byte(i) <= '9' { i += 1 }
+    if i > 0 && i + 1 < t.len() && (t.byte(i) == '.' || t.byte(i) == ')') && t.byte(i + 1) == ' ' {
+        return .Some("${t[0..i]}. ${t[i + 2..t.len()]}")
+    }
+    .None
+}
+
+/// Blocks for one README. Tables are kept as plain lines; HTML-only lines are dropped.
+pub fn blocks(md: str) -> Vec<Block> {
+    let out: Vec<Block> = []
+    let para = ""
+    let in_code = false
+    let code = ""
+    for raw in md.lines() {
+        let line = raw.replace("\r", "")
+        let t = line.trim().clone()
+        if t.starts_with("```") || t.starts_with("~~~") {
+            if in_code {
+                out.push(Block { kind: .Code, text: code.clone() })
+                code = ""
+                in_code = false
+            } else {
+                push_para(mut out, mut para)
+                in_code = true
+            }
+            continue
+        }
+        if in_code {
+            if !code.is_empty() { code.push("\n") }
+            code.push(line)
+            continue
+        }
+        if t.is_empty() { push_para(mut out, mut para); continue }
+        let h = heading_level(t)
+        if h > 0 {
+            push_para(mut out, mut para)
+            let text = inline_text(t[h + 1..t.len()].clone())
+            if !text.is_empty() { out.push(Block { kind: .Heading, level: h, text }) }
+            continue
+        }
+        if is_rule(t) { push_para(mut out, mut para); out.push(Block { kind: .Rule }); continue }
+        if bullet_text(t) is .Some(b) {
+            push_para(mut out, mut para)
+            let text = inline_text(b)
+            if !text.is_empty() { out.push(Block { kind: .Bullet, text }) }
+            continue
+        }
+        if t.starts_with("|") {
+            // Table row: separators vanish, cells are joined with a wide gap.
+            if t.replace("|", "").replace("-", "").replace(":", "").trim().is_empty() { continue }
+            push_para(mut out, mut para)
+            let cells: Vec<str> = []
+            for c in t.split("|") { if !c.trim().is_empty() { cells.push(inline_text(c.trim().clone())) } }
+            out.push(Block { kind: .Para, text: std.text.join(cells, "   ") })
+            continue
+        }
+        let text = inline_text(t)
+        if text.is_empty() { continue }
+        if !para.is_empty() { para.push(" ") }
+        para.push(text)
+    }
+    if in_code && !code.is_empty() { out.push(Block { kind: .Code, text: code.clone() }) }
+    push_para(mut out, mut para)
+    out
+}

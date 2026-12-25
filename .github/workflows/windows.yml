@@ -49,6 +49,7 @@ jobs:
           mkdir -p out
           blood build drip.main --release -o out/drip.exe
           blood build drip.cat.main --release -o out/drip-cat.exe
+          blood build drip.window.main --release -o out/drip-store.exe
           ls -la out
 
       - name: Build the catalogue apps for Windows

@@ -1,0 +1,134 @@
+namespace drip.window
+
+// README conversion, palettes, and the window driven headless (no GPU): open an app,
+// install it, filter, change settings. The "server" is a temp folder served over file://.
+
+const SEED: str = "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"
+const PUB: str = "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"
+const C1: str = "1111111111111111111111111111111111111111"
+
+test "links keep their text; images, badges, HTML and emphasis marks go" {
+    assert inline_text("See [the docs](https://x.org/d) now") == "See the docs now"
+    assert inline_text("[![CI](https://b/badge.svg)](https://ci) build") == "build"
+    assert inline_text("<img src='a.svg'> **bold** and `code`") == "bold and code"
+}
+
+test "README blocks: headings, paragraphs, bullets, code, rules and tables" {
+    let md = "# btree\n\n[![CI](https://b.svg)](https://ci)\n\nA rewrite of\ntree in Blood.\n\n## Use\n\n- fast\n2. small\n\n```sh\nbtree -L 1\n```\n---\n| a | b |\n|---|---|\n| 1 | 2 |\n"
+    let b = blocks(md)
+    assert b[0] == Block { kind: .Heading, level: 1, text: "btree" }
+    assert b[1] == Block { kind: .Para, text: "A rewrite of tree in Blood." }
+    assert b[2] == Block { kind: .Heading, level: 2, text: "Use" }
+    assert b[3] == Block { kind: .Bullet, text: "fast" }
+    assert b[4] == Block { kind: .Bullet, text: "2. small" }
+    assert b[5] == Block { kind: .Code, text: "btree -L 1" }
+    assert b[6] == Block { kind: .Rule }
+    assert b[7] == Block { kind: .Para, text: "a   b" }
+    assert b[8] == Block { kind: .Para, text: "1   2" }
+    assert b.len() == 9
+}
+
+test "an unknown colour scheme falls back to Plasma" {
+    assert palette("clinic").id == "clinic"
+    assert palette("nonsense").id == "plasma"
+    assert palettes().len() == 4
+}
+
+fn tgz(name: str, bytes: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let w = tar.Writer.new()
+    let h = tar.Header.file(name, bytes.len())
+    h.mode = 493
+    w.write_entry(h, bytes, mut out) ?? ()
+    w.finish(mut out) ?? ()
+    std.compress.gzip.compress(out)
+}
+
+fn publish(root: str) -> drip.Source needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let server = std.path.join(root, "server")
+    std.sys.Fs.make_dir_all(server)?
+    let p = drip.core.this_platform()
+    let archive = tgz(drip.exe_name("tool", p), b"v1")
+    std.sys.Fs.write(std.path.join(server, "tool.tar.gz"), archive)?
+    let readme = std.bytes.of_str("# tool\n\nA test tool.\n")
+    std.sys.Fs.write(std.path.join(server, "tool.readme.md"), readme)?
+    let ix = drip.core.Index {
+        serial: 1, blood: "0.0.22",
+        apps: [drip.core.IndexApp {
+            id: "tool", name: "tool", summary: "A test tool", repo: "https://github.com/a/tool", commit: C1,
+            licence: "MIT", kind: "terminal", listed_by: "author",
+            builds: [drip.core.Build {
+                platform: p.name(), status: "ok", file: "tool.tar.gz", url: "file://${std.path.join(server, "tool.tar.gz")}",
+                sha256: std.enc.hex_32(std.crypto.sha256(archive)), size: archive.len(),
+            }],
+            readme: drip.core.Readme {
+                file: "tool.readme.md", url: "file://${std.path.join(server, "tool.readme.md")}",
+                sha256: std.enc.hex_32(std.crypto.sha256(readme)), size: readme.len(),
+            },
+        }],
+    }
+    let text = std.json.encode(ix)
+    std.sys.write_text(std.path.join(server, "index.json"), text)?
+    std.sys.write_text(std.path.join(server, "index.json.sig"), drip.core.sign_hex(SEED, std.bytes.of_str(text))?)?
+    drip.Source { index_url: "file://${std.path.join(server, "index.json")}", public_key: PUB }
+}
+
+test "open an app, install it from the window, filter, and change settings" {
+    provide { http.Client.Host } {
+        let t = std.r#test.TempDir.with_prefix("drip-window")?
+        defer t.close_quiet()
+        let root = t.path()
+        let l = drip.Layout { home: std.path.join(root, "home"), bin: std.path.join(root, "bin") }
+        let s = init(l, publish(root)?, drip.core.this_platform())
+        assert s.error == ""
+        assert s.apps().len() == 1
+
+        let w = ui.Scene.open<Msg>(256, 1280.0, 800.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        let list = ui.key("root").child("body").child("list")
+        w.input_with(mut s, .Activate { id: list.child("app-tool") }, draw, on)
+        assert s.readme == [Block { kind: .Heading, level: 1, text: "tool" }, Block { kind: .Para, text: "A test tool." }]
+
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        let page = ui.key("root").child("body").child("detail").child("page")
+        w.input_with(mut s, .Activate { id: page.child("head").child("actions").child("install") }, draw, on)
+        // The click only queues the job; the window then sends `Run`.
+        assert s.busy_label("tool") == "Installing…"
+        on(mut s, .Run, ui.Cmds.new())
+        assert s.error == ""
+        assert s.is_installed("tool")
+        assert s.note.starts_with("installed tool")
+
+        on(mut s, .Filter { f: .Updates }, ui.Cmds.new())
+        assert s.visible().is_empty()
+        on(mut s, .Filter { f: .Installed }, ui.Cmds.new())
+        assert s.visible().len() == 1
+
+        on(mut s, .SetPalette { id: "clinic" }, ui.Cmds.new())
+        on(mut s, .TogglePin { id: "tool" }, ui.Cmds.new())
+        let saved = drip.load_settings(l)
+        assert saved.palette == "clinic"
+        assert saved.pinned == ["tool"]
+        assert saved.updates == "auto"
+
+        on(mut s, .Remove { id: "tool" }, ui.Cmds.new())
+        on(mut s, .Run, ui.Cmds.new())
+        assert !s.is_installed("tool")
+    }
+}
+
+test "a missing app list shows a message instead of failing" {
+    provide { http.Client.Host } {
+        let t = std.r#test.TempDir.with_prefix("drip-window-none")?
+        defer t.close_quiet()
+        let root = t.path()
+        let l = drip.Layout { home: std.path.join(root, "home"), bin: std.path.join(root, "bin") }
+        let s = init(l, drip.Source { index_url: "file://${root}/nothing/index.json", public_key: PUB }, drip.core.this_platform())
+        assert s.index.is_none()
+        assert s.error.starts_with("Could not load the app list")
+        let w = ui.Scene.open<Msg>(256, 1280.0, 800.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    }
+}

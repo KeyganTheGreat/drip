@@ -1,0 +1,198 @@
+namespace drip.window
+
+// What the window shows and how clicks change it. Actions call the same install, update,
+// rollback and remove code as the `drip` command, so both behave the same way.
+
+pub enum Page { Home, App { id: str }, Settings }
+
+@derive(Copy, Eq)
+pub enum Filter { All, Installed, Updates }
+
+pub enum Msg {
+    Home
+    OpenSettings
+    Open { id: str }
+    Filter { f: Filter }
+    Query { text: str }
+    Refresh
+    Install { id: str }
+    Update { id: str }
+    Rollback { id: str }
+    Remove { id: str }
+    /// Sent a moment after an action starts, so the window can show "Installing…" first.
+    Run
+    SetPalette { id: str }
+    SetUpdates { mode: str }
+    TogglePin { id: str }
+    ToggleSelfUpdate
+}
+
+/// An action waiting for its `Run` message.
+pub enum Job { None, Install { id: str }, Update { id: str }, Rollback { id: str }, Remove { id: str }, Refresh }
+
+pub struct State {
+    pub layout: drip.Layout,
+    pub source: drip.Source,
+    pub platform: drip.core.Platform,
+    pub index: Option<drip.core.Index> = .None,
+    pub installed: drip.State = drip.State {},
+    pub settings: drip.Settings = drip.Settings {},
+    pub page: Page = .Home,
+    pub filter: Filter = .All,
+    pub query: str = "",
+    /// Last result line, shown in the status bar.
+    pub note: str = "",
+    /// Last failure, shown in amber above the page until the next action.
+    pub error: str = "",
+    pub job: Job = .None,
+    /// README blocks of the open app, and which app they belong to.
+    pub readme_for: str = "",
+    pub readme: Vec<Block> = [],
+    pub readme_note: str = "",
+}
+
+pub fn State.apps(s: State) -> Vec<drip.core.IndexApp> {
+    match s.index { .Some(ix) => ix.apps.clone(), .None => [] }
+}
+
+pub fn State.app(s: State, id: str) -> Option<drip.core.IndexApp> {
+    match s.index { .Some(ix) => ix.find(id), .None => .None }
+}
+
+pub fn State.is_installed(s: State, id: str) -> bool { s.installed.find(id).is_some() }
+
+/// True when a newer build than the installed one is in the app list.
+pub fn State.has_update(s: State, id: str) -> bool {
+    let .Some(cur) = s.installed.find(id) else { return false }
+    let .Some(app) = s.app(id) else { return false }
+    app.commit != cur.commit && app.build_for(s.platform).is_some()
+}
+
+pub fn State.update_count(s: State) -> u64 {
+    let n: u64 = 0
+    for a in s.installed.apps { if s.has_update(a.id) { n += 1 } }
+    n
+}
+
+/// Apps shown in the list: the filter, then the search words.
+pub fn State.visible(s: State) -> Vec<drip.core.IndexApp> {
+    let hits: Vec<drip.core.IndexApp> = match s.index { .Some(ix) => drip.search(ix, s.query), .None => [] }
+    let out: Vec<drip.core.IndexApp> = []
+    for a in hits {
+        let keep = match s.filter {
+            .All => true
+            .Installed => s.is_installed(a.id)
+            .Updates => s.has_update(a.id)
+        }
+        if keep { out.push(a.clone()) }
+    }
+    out
+}
+
+/// Starting state: settings, installed apps and the cached app list (fetched if there is none).
+pub fn init(l: drip.Layout, src: drip.Source, platform: drip.core.Platform) -> State needs { http.Client, std.sys.Fs } {
+    let s = State { layout: l.clone(), source: src.clone(), platform }
+    s.settings = drip.load_settings(l)
+    s.installed = drip.load_state(l) catch { drip.DripError { msg } => { s.error = msg.clone(); drip.State {} } }
+    let cached = drip.exists(l.index_file())
+    let got = if cached { try drip.cached_index(l, src) } else { try drip.refresh(l, src) }
+    match got {
+        .Ok(ix) => s.index = .Some(ix)
+        .Err(drip.DripError { msg }) => s.error = if cached { msg.clone() } else { "Could not load the app list: $msg" }
+    }
+    s
+}
+
+fn reload_installed(mut s: State) needs { std.sys.Fs } {
+    s.installed = drip.load_state(s.layout) catch { drip.DripError { msg } => { s.error = msg.clone(); s.installed.clone() } }
+}
+
+fn load_readme(mut s: State, id: str) needs { http.Client, std.sys.Fs } {
+    s.readme_for = id.clone()
+    s.readme = []
+    s.readme_note = ""
+    let .Some(app) = s.app(id) else { return }
+    match try drip.readme(s.layout, app) {
+        .Ok(.Some(text)) => s.readme = blocks(text)
+        .Ok(.None) => s.readme_note = "This app has no README."
+        .Err(drip.DripError { msg }) => s.readme_note = msg.clone()
+    }
+}
+
+fn save_settings(mut s: State) needs { std.sys.Fs } {
+    drip.save_settings(s.layout, s.settings) catch { drip.DripError { msg } => s.error = msg.clone() }
+}
+
+fn do_job(mut s: State, move job: Job) -> str needs { http.Client, std.sys.Fs } fails { drip.DripError } {
+    let ix = match s.index { .Some(ix) => ix.clone(), .None => drip.core.Index { serial: 0, blood: "" } }
+    match job {
+        .None => ""
+        .Install { id } => drip.install(s.layout, ix, id, s.platform)?
+        .Update { id } => {
+            let fresh = drip.refresh(s.layout, s.source)?
+            s.index = .Some(fresh.clone())
+            drip.update(s.layout, fresh, id, s.platform)?
+        }
+        .Rollback { id } => drip.rollback(s.layout, id, s.platform)?
+        .Remove { id } => drip.remove(s.layout, id, s.platform)?
+        .Refresh => {
+            let fresh = drip.refresh(s.layout, s.source)?
+            let line = "App list ${fresh.serial}: ${fresh.apps.len()} apps, signature valid"
+            s.index = .Some(fresh)
+            line
+        }
+    }
+}
+
+/// Runs the waiting job. Errors become the amber line; nothing is half-done, because the
+/// store functions stage every change and write the state last.
+fn run_job(mut s: State) needs { http.Client, std.sys.Fs } {
+    let job = s.job.clone()
+    s.job = .None
+    let line = do_job(mut s, move job) catch { drip.DripError { msg } => { s.error = msg.clone(); "" } }
+    if !line.is_empty() { s.note = line; s.error = "" }
+    reload_installed(mut s)
+}
+
+fn start(mut s: State, move job: Job, mut cmds: ui.Cmds<Msg>) {
+    s.job = move job
+    s.error = ""
+    cmds.after(std.time.millis(30), .Run)
+}
+
+pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { http.Client, std.sys.Fs } {
+    match msg {
+        .Home => s.page = .Home
+        .OpenSettings => s.page = .Settings
+        .Open { id } => {
+            if s.readme_for != id { load_readme(mut s, id) }
+            s.page = .App { id }
+        }
+        .Filter { f } => s.filter = f
+        .Query { text } => s.query = text
+        .Refresh => start(mut s, .Refresh, mut cmds)
+        .Install { id } => start(mut s, .Install { id }, mut cmds)
+        .Update { id } => start(mut s, .Update { id }, mut cmds)
+        .Rollback { id } => start(mut s, .Rollback { id }, mut cmds)
+        .Remove { id } => start(mut s, .Remove { id }, mut cmds)
+        .Run => run_job(mut s)
+        .SetPalette { id } => { s.settings.palette = id; save_settings(mut s) }
+        .SetUpdates { mode } => { s.settings.updates = mode; save_settings(mut s) }
+        .TogglePin { id } => { s.settings.toggle_pin(id); save_settings(mut s) }
+        .ToggleSelfUpdate => { s.settings.self_update = !s.settings.self_update; save_settings(mut s) }
+    }
+    move cmds
+}
+
+/// What the waiting job is doing, for the button and status bar; "" when idle.
+pub fn State.busy_label(s: State, id: str) -> str {
+    match s.job {
+        .Install { id: j } => if j == id { "Installing…" } else { "" }
+        .Update { id: j } => if j == id { "Updating…" } else { "" }
+        .Rollback { id: j } => if j == id { "Going back…" } else { "" }
+        .Remove { id: j } => if j == id { "Removing…" } else { "" }
+        _ => ""
+    }
+}
+
+pub fn State.is_busy(s: State) -> bool { match s.job { .None => false, _ => true } }

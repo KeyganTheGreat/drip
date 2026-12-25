@@ -1,0 +1,310 @@
+namespace drip.window
+
+// The Inspector layout (design 3.7): search and filter chips on top, the app list on the left,
+// the home view, an app page (README with facts beside it) or Settings on the right, and a
+// status bar at the bottom.
+
+/// Styles for one frame (a StyleId only lasts one frame).
+pub struct Sty {
+    pub p: Palette,
+    pub root: ui.StyleId, pub bar: ui.StyleId, pub list: ui.StyleId, pub row: ui.StyleId, pub row_on: ui.StyleId,
+    pub name: ui.StyleId, pub name_on: ui.StyleId, pub small: ui.StyleId, pub faint: ui.StyleId, pub mono: ui.StyleId,
+    pub h1: ui.StyleId, pub h2: ui.StyleId, pub h3: ui.StyleId, pub body: ui.StyleId, pub label: ui.StyleId,
+    pub btn: ui.StyleId, pub primary: ui.StyleId, pub chip: ui.StyleId, pub chip_on: ui.StyleId,
+    pub card: ui.StyleId, pub fault: ui.StyleId, pub code: ui.StyleId, pub rule: ui.StyleId,
+    pub update: ui.StyleId, pub installed: ui.StyleId, pub status: ui.StyleId, pub status_bad: ui.StyleId,
+    pub choice: ui.StyleId, pub choice_on: ui.StyleId, pub big: ui.StyleId,
+}
+
+fn font(size: f32, face: u8) -> ui.Font { ui.Font.sized(size, face) }
+
+pub fn styles(p: Palette, mut v: ui.View<Msg>) -> Sty {
+    let hover = ui.Color.over_srgb(p.pane, p.ink, 0.05)
+    let txt = ui.Style { color: .Some(p.ink), font: font(14.0, ui.FACE_REGULAR) }
+    let btn = ui.Style {
+        pad: ui.Insets.xy(14.0, 7.0), radius: 6.0, border_w: 1.0, border: .Some(p.line), bg: .Some(p.raised),
+        hover_bg: .Some(ui.Color.over_srgb(p.raised, p.ink, 0.06)), pressed_bg: .Some(ui.Color.over_srgb(p.raised, p.ink, 0.12)),
+        color: .Some(p.ink), font: font(13.5, ui.FACE_REGULAR),
+    }
+    Sty {
+        p: p.clone(),
+        root: v.style(ui.Style { bg: .Some(p.ground) }),
+        bar: v.style(ui.Style { bg: .Some(p.pane), pad: ui.Insets.xy(16.0, 12.0), border_w: 1.0, border: .Some(p.line) }),
+        list: v.style(ui.Style { bg: .Some(p.ground), border_w: 1.0, border: .Some(p.line) }),
+        row: v.style(ui.Style { pad: ui.Insets.xy(16.0, 10.0), hover_bg: .Some(hover), pressed_bg: .Some(p.raised) }),
+        row_on: v.style(ui.Style { pad: ui.Insets.xy(16.0, 10.0), bg: .Some(p.raised) }),
+        name: v.style(ui.Style { color: .Some(p.ink), font: font(14.5, ui.FACE_SEMIBOLD) }),
+        name_on: v.style(ui.Style { color: .Some(p.accent), font: font(14.5, ui.FACE_SEMIBOLD) }),
+        small: v.style(ui.Style { color: .Some(p.muted), font: font(12.5, ui.FACE_REGULAR) }),
+        faint: v.style(ui.Style { color: .Some(p.faint), font: font(12.0, ui.FACE_REGULAR) }),
+        mono: v.style(ui.Style { color: .Some(p.ink), font: font(12.5, ui.FACE_MONO) }),
+        h1: v.style(ui.Style { color: .Some(p.ink), font: font(26.0, ui.FACE_SEMIBOLD) }),
+        h2: v.style(ui.Style { color: .Some(p.ink), font: font(18.0, ui.FACE_SEMIBOLD) }),
+        h3: v.style(ui.Style { color: .Some(p.faint), font: font(12.0, ui.FACE_SEMIBOLD) }),
+        body: v.style(ui.Style { color: .Some(p.muted), ..txt }),
+        label: v.style(txt),
+        btn: v.style(btn),
+        primary: v.style(ui.Style {
+            bg: .Some(p.accent), border: .Some(p.accent), color: .Some(p.accent_ink), font: font(13.5, ui.FACE_SEMIBOLD),
+            hover_bg: .Some(ui.Color.mix_srgb(p.accent, p.ink, 0.12)), pressed_bg: .Some(ui.Color.mix_srgb(p.accent, p.ground, 0.15)), ..btn
+        }),
+        chip: v.style(ui.Style { radius: 999.0, pad: ui.Insets.xy(12.0, 4.0), color: .Some(p.muted), bg: .None, ..btn }),
+        chip_on: v.style(ui.Style { radius: 999.0, pad: ui.Insets.xy(12.0, 4.0), color: .Some(p.accent), border: .Some(p.faint), font: font(13.5, ui.FACE_SEMIBOLD), ..btn }),
+        card: v.style(ui.Style { bg: .Some(p.raised), border_w: 1.0, border: .Some(p.line), radius: 8.0, pad: ui.Insets.xy(12.0, 10.0) }),
+        fault: v.style(ui.Style { bg: .Some(p.fault_soft), border_w: 1.0, border: .Some(p.fault), radius: 8.0, pad: ui.Insets.xy(12.0, 10.0), color: .Some(p.ink), font: font(13.5, ui.FACE_REGULAR) }),
+        code: v.style(ui.Style { bg: .Some(p.raised), border_w: 1.0, border: .Some(p.line), radius: 8.0, pad: ui.Insets.xy(12.0, 10.0), color: .Some(p.ink), font: font(12.5, ui.FACE_MONO) }),
+        rule: v.style(ui.Style { bg: .Some(p.line) }),
+        update: v.style(ui.Style { color: .Some(p.accent), font: font(11.5, ui.FACE_SEMIBOLD) }),
+        installed: v.style(ui.Style { color: .Some(p.ok), font: font(11.5, ui.FACE_REGULAR) }),
+        status: v.style(ui.Style { bg: .Some(p.pane), pad: ui.Insets.xy(14.0, 6.0), border_w: 1.0, border: .Some(p.line), color: .Some(p.faint), font: font(12.0, ui.FACE_REGULAR) }),
+        status_bad: v.style(ui.Style { color: .Some(p.fault), font: font(12.0, ui.FACE_REGULAR) }),
+        choice: v.style(ui.Style { pad: ui.Insets.xy(12.0, 10.0), radius: 8.0, border_w: 1.0, border: .Some(p.line), bg: .Some(p.pane), hover_bg: .Some(hover) }),
+        choice_on: v.style(ui.Style { pad: ui.Insets.xy(12.0, 10.0), radius: 8.0, border_w: 2.0, border: .Some(p.accent), bg: .Some(p.raised) }),
+        big: v.style(ui.Style { color: .Some(p.accent), font: font(32.0, ui.FACE_BOLD) }),
+    }
+}
+
+fn set_query(move text: str) -> Msg { .Query { text: move text } }
+
+fn kb(n: u64) -> str { "${(n + 512) / 1024} KB" }
+
+fn top_bar(s: State, st: Sty, mut v: ui.View<Msg>) {
+    v.row("bar", ui.Box { gap: 12.0, align: .Center, style: st.bar }) { mut v =>
+        v.field("search", "Search apps", s.query, ui.FieldSpec { w: .Fixed { pt: 380.0 } }, set_query)
+        let chips: Vec<(str, str, Filter)> = [
+            ("all", "All", Filter.All),
+            ("installed", "Installed ${s.installed.apps.len()}", Filter.Installed),
+            ("updates", "Updates ${s.update_count()}", Filter.Updates),
+        ]
+        for (key, label, f) in chips {
+            v.button_styled("chip-$key", label, if s.filter == f { st.chip_on } else { st.chip }, .Filter { f })
+        }
+        v.space()
+        v.button_styled("refresh", "Refresh", st.btn, .Refresh)
+        v.button_styled("settings", "Settings", st.btn, .OpenSettings)
+    }
+}
+
+fn badge(s: State, st: Sty, id: str, mut v: ui.View<Msg>) {
+    if s.has_update(id) { v.text("badge", "Update", st.update) }
+    else if s.is_installed(id) { v.text("badge", "Installed", st.installed) }
+}
+
+fn app_list(s: State, st: Sty, mut v: ui.View<Msg>) {
+    let open = match s.page { .App { id } => id.clone(), _ => "" }
+    v.scroll("list", ui.Box { w: .Fixed { pt: 360.0 }, h: .Fill, style: st.list }) { mut v =>
+        let apps = s.visible()
+        if apps.is_empty() {
+            v.col("empty", ui.Box { style: st.row }) { mut v =>
+                v.text("t", if s.index.is_none() { "No app list yet. Press Refresh." } else { "No apps match." }, st.small)
+            }
+        }
+        for a in apps {
+            let on = a.id == open
+            v.col("app-${a.id}", ui.Box { gap: 2.0, style: if on { st.row_on } else { st.row } }) { mut v =>
+                v.on_click(.Open { id: a.id.clone() })
+                v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    v.text("name", a.name, if on { st.name_on } else { st.name })
+                    badge(s, st, a.id, mut v)
+                }
+                v.text("summary", a.summary, st.small)
+            }
+        }
+    }
+}
+
+fn mini_row(st: Sty, key: str, name: str, detail: str, button: str, primary: bool, move msg: Msg, mut v: ui.View<Msg>) {
+    v.row(key, ui.Box { gap: 10.0, align: .Center }) { mut v =>
+        v.text("name", name, st.name)
+        v.text_box("detail", detail, .Fill, .Hug, st.small)
+        v.button_styled("go", button, if primary { st.primary } else { st.btn }, move msg)
+    }
+}
+
+fn home(s: State, st: Sty, mut v: ui.View<Msg>) {
+    v.col("home", ui.Box { gap: 26.0 }) { mut v =>
+        v.row("blocks", ui.Box { gap: 30.0 }) { mut v =>
+            v.col("updates", ui.Box { gap: 10.0 }) { mut v =>
+                v.text("h", "UPDATES", st.h3)
+                v.text("n", "${s.update_count()}", st.big)
+                let any = false
+                for cur in s.installed.apps {
+                    if !s.has_update(cur.id) { continue }
+                    any = true
+                    let next = match s.app(cur.id) { .Some(a) => drip.short(a.commit), .None => "" }
+                    mini_row(st, "u-${cur.id}", cur.id, "${drip.short(cur.commit)} → $next", "Update", true, .Update { id: cur.id.clone() }, mut v)
+                }
+                if !any { v.text("none", "Everything is up to date.", st.small) }
+            }
+            v.col("installed", ui.Box { gap: 10.0 }) { mut v =>
+                v.text("h", "INSTALLED", st.h3)
+                v.text("n", "${s.installed.apps.len()}", st.big)
+                for cur in s.installed.apps {
+                    let summary = match s.app(cur.id) { .Some(a) => a.summary.clone(), .None => "No longer in the catalogue" }
+                    mini_row(st, "i-${cur.id}", cur.id, summary, "Details", false, .Open { id: cur.id.clone() }, mut v)
+                }
+                if s.installed.apps.is_empty() { v.text("none", "Nothing installed yet.", st.small) }
+            }
+        }
+        v.col("new", ui.Box { gap: 10.0 }) { mut v =>
+            v.text("h", "IN THE CATALOGUE", st.h3)
+            for a in s.apps() {
+                if s.is_installed(a.id) { continue }
+                mini_row(st, "n-${a.id}", a.name, a.summary, "Details", false, .Open { id: a.id.clone() }, mut v)
+            }
+        }
+    }
+}
+
+fn fact(st: Sty, key: str, label: str, value: str, mono: bool, mut v: ui.View<Msg>) {
+    v.row(key, ui.Box { gap: 12.0 }) { mut v =>
+        v.text_box("k", label, .Fixed { pt: 96.0 }, .Hug, st.faint)
+        v.text_box("v", value, .Fill, .Hug, if mono { st.mono } else { st.label })
+    }
+}
+
+fn actions(s: State, st: Sty, a: drip.core.IndexApp, mut v: ui.View<Msg>) {
+    v.row("actions", ui.Box { gap: 8.0, w: .Hug }) { mut v =>
+        let busy = s.busy_label(a.id)
+        if !busy.is_empty() { v.button_styled("busy", busy, st.btn, .Home); return }
+        if a.build_for(s.platform).is_none() && !s.is_installed(a.id) {
+            v.text("na", "Not built for ${s.platform.name()}", st.small)
+            return
+        }
+        match s.installed.find(a.id) {
+            .None => v.button_styled("install", "Install", st.primary, .Install { id: a.id.clone() })
+            .Some(cur) => {
+                if s.has_update(a.id) { v.button_styled("update", "Update", st.primary, .Update { id: a.id.clone() }) }
+                if !cur.previous_commit.is_empty() { v.button_styled("rollback", "Undo update", st.btn, .Rollback { id: a.id.clone() }) }
+                v.button_styled("remove", "Remove", st.btn, .Remove { id: a.id.clone() })
+            }
+        }
+    }
+}
+
+fn readme_blocks(s: State, st: Sty, mut v: ui.View<Msg>) {
+    v.col("readme", ui.Box { gap: 10.0 }) { mut v =>
+        v.row("head", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            v.text("h", "README", st.h3)
+            v.text("from", "as published with the signed app list", st.faint)
+        }
+        if !s.readme_note.is_empty() { v.text_box("note", s.readme_note, .Fill, .Hug, st.small) }
+        for i in 0..s.readme.len() {
+            let b = s.readme[i]
+            match b.kind {
+                .Heading => v.text_box("b$i", b.text, .Fill, .Hug, if b.level <= 2 { st.h2 } else { st.name })
+                .Para => v.text_box("b$i", b.text, .Fill, .Hug, st.body)
+                .Bullet => v.text_box("b$i", "•  ${b.text}", .Fill, .Hug, st.body)
+                .Code => v.text_box("b$i", b.text, .Fill, .Hug, st.code)
+                .Rule => v.rect("b$i", ui.Box { h: .Fixed { pt: 1.0 }, style: st.rule })
+            }
+        }
+    }
+}
+
+fn app_page(s: State, st: Sty, id: str, mut v: ui.View<Msg>) {
+    let .Some(a) = s.app(id) else {
+        v.text("gone", "$id is no longer in the catalogue.", st.body)
+        return
+    }
+    v.col("page", ui.Box { gap: 18.0 }) { mut v =>
+        v.button_styled("back", "← Home", st.chip, .Home)
+        v.row("head", ui.Box { gap: 16.0 }) { mut v =>
+            v.col("title", ui.Box { gap: 4.0 }) { mut v =>
+                v.text("name", a.name, st.h1)
+                v.text_box("summary", a.summary, .Fill, .Hug, st.body)
+            }
+            actions(s, st, a, mut v)
+        }
+        v.row("cols", ui.Box { gap: 30.0 }) { mut v =>
+            v.col("main", ui.Box { gap: 10.0 }) { mut v => readme_blocks(s, st, mut v) }
+            v.col("side", ui.Box { w: .Fixed { pt: 300.0 }, gap: 9.0 }) { mut v =>
+                fact(st, "src", "Source", a.repo.replace("https://", ""), true, mut v)
+                let mine = match s.installed.find(a.id) { .Some(cur) => if cur.commit != a.commit { "  (you have ${drip.short(cur.commit)})" } else { "" }, .None => "" }
+                fact(st, "ver", "Exact version", "${drip.short(a.commit)}$mine", true, mut v)
+                fact(st, "lic", "Licence", a.licence, false, mut v)
+                fact(st, "by", "Listed by", if a.listed_by == "author" { "Its author" } else { "The community, not its author" }, false, mut v)
+                let blood = match s.index { .Some(ix) => ix.blood.clone(), .None => "?" }
+                fact(st, "built", "Built by", "Drip's build server, Blood $blood", false, mut v)
+                match a.build_for(s.platform) {
+                    .Some(b) => fact(st, "size", "Size", "${kb(b.size)} for ${s.platform.name()}", false, mut v)
+                    .None => fact(st, "size", "Size", "not built for ${s.platform.name()}", false, mut v)
+                }
+                fact(st, "kind", "Kind", if a.kind == "terminal" { "Terminal program (runs in a terminal)" } else { "Desktop app" }, false, mut v)
+                if s.is_installed(a.id) {
+                    let pinned = s.settings.is_pinned(a.id)
+                    v.button_styled("pin", if pinned { "Kept at this version (click to follow updates)" } else { "Follows updates (click to keep this version)" }, st.btn, .TogglePin { id: a.id.clone() })
+                }
+                v.col("warn", ui.Box { style: st.card }) { mut v =>
+                    v.text_box("t", "Native program: it runs with your user's permissions. Drip checks that it is the exact build listed above, but cannot sandbox what it does.", .Fill, .Hug, st.small)
+                }
+            }
+        }
+    }
+}
+
+fn choice(st: Sty, key: str, on: bool, title: str, about: str, move msg: Msg, mut v: ui.View<Msg>) {
+    v.col(key, ui.Box { gap: 2.0, style: if on { st.choice_on } else { st.choice } }) { mut v =>
+        v.on_click(move msg)
+        v.text("t", if on { "●  $title" } else { "○  $title" }, if on { st.name_on } else { st.name })
+        v.text_box("a", about, .Fill, .Hug, st.small)
+    }
+}
+
+fn settings_page(s: State, st: Sty, mut v: ui.View<Msg>) {
+    v.col("settings", ui.Box { gap: 22.0, max_w: 720.0 }) { mut v =>
+        v.button_styled("back", "← Home", st.chip, .Home)
+        v.text("title", "Settings", st.h1)
+        v.col("updates", ui.Box { gap: 8.0 }) { mut v =>
+            v.text("h", "APP UPDATES", st.h3)
+            choice(st, "auto", s.settings.updates == "auto", "Install updates automatically", "Drip checks at log-on and every 6 hours, installs updates that pass the signature and checksum checks, and keeps the previous version so you can undo.", .SetUpdates { mode: "auto" }, mut v)
+            choice(st, "ask", s.settings.updates == "ask", "Check, but ask me first", "Drip checks on the same schedule and shows what is waiting on the home page. Nothing changes until you press Update.", .SetUpdates { mode: "ask" }, mut v)
+            choice(st, "off", s.settings.updates == "off", "Don't check", "Drip only looks for updates when you press Refresh.", .SetUpdates { mode: "off" }, mut v)
+        }
+        v.col("look", ui.Box { gap: 8.0 }) { mut v =>
+            v.text("h", "APPEARANCE", st.h3)
+            for p in palettes() {
+                let title = if p.id == "plasma" { "${p.name} (default)" } else { p.name.clone() }
+                choice(st, "pal-${p.id}", s.settings.palette == p.id, title, p.about, .SetPalette { id: p.id.clone() }, mut v)
+            }
+        }
+        v.col("self", ui.Box { gap: 8.0 }) { mut v =>
+            v.text("h", "DRIP ITSELF", st.h3)
+            choice(st, "selfup", s.settings.self_update, "Update Drip automatically", "New Drip versions are signed with the same key and checked the same way.", .ToggleSelfUpdate, mut v)
+        }
+    }
+}
+
+fn status_bar(s: State, st: Sty, mut v: ui.View<Msg>) {
+    v.row("status", ui.Box { gap: 18.0, align: .Center, style: st.status }) { mut v =>
+        match s.index {
+            .Some(ix) => v.text("list", "● App list ${ix.serial}, signature valid", st.installed)
+            .None => v.text("list", "● No app list", st.status_bad)
+        }
+        v.text("counts", "${s.apps().len()} apps · ${s.installed.apps.len()} installed · ${s.update_count()} updates", st.faint)
+        v.text_box("note", s.note, .Fill, .Hug, st.faint)
+        let mode = if s.settings.updates == "auto" { "install automatically" } else if s.settings.updates == "ask" { "ask first" } else { "off" }
+        v.text("mode", "Updates: $mode", st.faint)
+    }
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let st = styles(palette(s.settings.palette), mut v)
+    v.col("root", ui.Box { h: .Fill, style: st.root }) { mut v =>
+        top_bar(s, st, mut v)
+        v.row("body", ui.Box { h: .Fill }) { mut v =>
+            app_list(s, st, mut v)
+            v.scroll("detail", ui.Box { h: .Fill, pad: ui.Insets.xy(34.0, 26.0), gap: 16.0 }) { mut v =>
+                if !s.error.is_empty() {
+                    v.col("fault", ui.Box { style: st.fault }) { mut v => v.text_box("t", s.error, .Fill, .Hug, st.label) }
+                }
+                match s.page {
+                    .Home => home(s, st, mut v)
+                    .App { id } => app_page(s, st, id, mut v)
+                    .Settings => settings_page(s, st, mut v)
+                }
+            }
+        }
+        status_bar(s, st, mut v)
+    }
+}

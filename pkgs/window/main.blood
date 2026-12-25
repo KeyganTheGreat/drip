@@ -1,0 +1,18 @@
+namespace drip.window
+
+// Drip's store window. Same folders, app list and key as the `drip` command.
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env } {
+    provide { http.Client.Host, ui.WindowHost } {
+        let l = drip.default_layout() catch { drip.DripError { msg } => { std.sys.Stdio.eprintln("drip: $msg"); return 1 } }
+        let src = drip.Source { index_url: std.sys.Env.var("DRIP_INDEX_URL") ?? drip.DEFAULT_INDEX_URL, public_key: drip.PUBLIC_KEY }
+        let s = init(l, src, drip.core.this_platform())
+        // `--open <app>` starts on that app's page, `--settings` on Settings.
+        let a = std.os.args()
+        for i in 0..a.len() {
+            if a[i] == "--open" && i + 1 < a.len() { on(mut s, .Open { id: a[i + 1].clone() }, ui.Cmds.new()) }
+            if a[i] == "--settings" { s.page = .Settings }
+        }
+        ui.run("Drip", 1280.0, 800.0, move s, draw, on)
+    }
+}

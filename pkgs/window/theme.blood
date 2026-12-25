@@ -1,0 +1,60 @@
+namespace drip.window
+
+// The four colour schemes from the mockup (design 3.7). Plasma is the default; every scheme
+// keeps a red accent and amber for failures, so an error never looks like a normal button.
+
+pub struct Palette {
+    pub id: str,
+    pub name: str,
+    pub about: str,
+    pub ground: ui.Color,
+    pub pane: ui.Color,
+    pub raised: ui.Color,
+    pub line: ui.Color,
+    pub ink: ui.Color,
+    pub muted: ui.Color,
+    pub faint: ui.Color,
+    pub accent: ui.Color,
+    pub accent_ink: ui.Color,
+    pub ok: ui.Color,
+    pub fault: ui.Color,
+    pub fault_soft: ui.Color,
+}
+
+fn c(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+pub fn palettes() -> Vec<Palette> {
+    [
+        Palette {
+            id: "plasma", name: "Plasma", about: "Warm dark, blood-red accent, matches the icon",
+            ground: c(0x17110f), pane: c(0x1e1714), raised: c(0x2a201c), line: c(0x3a2d28),
+            ink: c(0xf3e9e4), muted: c(0xb9a59c), faint: c(0x8d7a72),
+            accent: c(0xe2575c), accent_ink: c(0x1b0d0d), ok: c(0x7fc79a), fault: c(0xf0b44c), fault_soft: c(0x3a2c14),
+        },
+        Palette {
+            id: "vein", name: "Vein", about: "Dark blue-green, coral accent",
+            ground: c(0x0f1517), pane: c(0x141c1f), raised: c(0x1c272b), line: c(0x2a383d),
+            ink: c(0xe6f0f1), muted: c(0x9fb4b8), faint: c(0x76898d),
+            accent: c(0xff6b5e), accent_ink: c(0x200a07), ok: c(0x79c7a3), fault: c(0xf2c14e), fault_soft: c(0x352d14),
+        },
+        Palette {
+            id: "clinic", name: "Clinic (light)", about: "Light, deep red accent",
+            ground: c(0xf6f4f2), pane: c(0xffffff), raised: c(0xefebe8), line: c(0xddd6d1),
+            ink: c(0x1d1715), muted: c(0x5e524d), faint: c(0x7b6e68),
+            accent: c(0xb3262e), accent_ink: c(0xffffff), ok: c(0x2c7a4b), fault: c(0x9a5b00), fault_soft: c(0xfbefd9),
+        },
+        Palette {
+            id: "graphite", name: "Graphite", about: "Neutral dark grey, red accent",
+            ground: c(0x141414), pane: c(0x1b1b1b), raised: c(0x252525), line: c(0x343434),
+            ink: c(0xececec), muted: c(0xababab), faint: c(0x858585),
+            accent: c(0xe5484d), accent_ink: c(0x140606), ok: c(0x6fc28e), fault: c(0xf0a83c), fault_soft: c(0x3a2a12),
+        },
+    ]
+}
+
+/// The palette with `id`, or Plasma for anything unknown (an old or hand-edited settings file).
+pub fn palette(id: str) -> Palette {
+    let all = palettes()
+    for p in all { if p.id == id { return p.clone() } }
+    all[0].clone()
+}

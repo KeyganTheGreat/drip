@@ -1,0 +1,44 @@
+namespace drip
+
+// User settings, kept in <home>/settings.json and shared by the window and `drip update --auto`.
+// A missing or damaged file means the defaults (design 3.6 and 3.7).
+
+@derive(std.Json, Eq)
+pub struct Settings {
+    /// Colour scheme of the window: "plasma" (default), "vein", "clinic" or "graphite".
+    pub palette: str = "plasma",
+    /// "auto" installs updates by itself (default), "ask" only shows them, "off" never checks.
+    pub updates: str = "auto",
+    /// Apps kept at their current version.
+    pub pinned: Vec<str> = [],
+    /// Whether Drip updates itself.
+    pub self_update: bool = true,
+}
+
+pub fn Layout.settings_file(l: Layout) -> str { std.path.join(l.home, "settings.json") }
+
+pub fn load_settings(l: Layout) -> Settings needs { std.sys.Fs } {
+    if !exists(l.settings_file()) { return Settings {} }
+    let bytes = std.sys.Fs.read(l.settings_file()) catch { std.sys.IoError { .. } => return Settings {} }
+    // A damaged file means the defaults; the next change rewrites it.
+    let text = std.text.from_utf8(bytes) catch { std.Malformed { .. } => return Settings {} }
+    std.json.decode<Settings>(text) catch { std.json.Bad { .. } => Settings {} }
+}
+
+pub fn save_settings(l: Layout, s: Settings) needs { std.sys.Fs } fails { DripError } {
+    make_dirs(l.home)?
+    write_atomic(l.settings_file(), std.bytes.of_str(std.json.encode(s)))?
+}
+
+pub fn Settings.is_pinned(s: Settings, id: str) -> bool { s.pinned.contains(id) }
+
+pub fn Settings.toggle_pin(mut s: Settings, id: str) {
+    if s.pinned.contains(id) {
+        let kept: Vec<str> = []
+        for p in s.pinned { if p != id { kept.push(p.clone()) } }
+        s.pinned = kept
+    } else {
+        s.pinned.push(id.clone())
+        s.pinned.sort()
+    }
+}
