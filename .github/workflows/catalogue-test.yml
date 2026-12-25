@@ -1,0 +1,67 @@
+# Tries the catalogue repo's automation (catalogue/) here, before the drip-catalogue repo
+# exists: setup-drip from this checkout, entry checks, a scout run, building one platform,
+# and signing both lists with the development key. Update pull requests are only printed.
+name: catalogue-test
+
+on:
+  workflow_dispatch:
+    inputs:
+      max:
+        description: "Most repos the scout reads from GitHub"
+        default: "150"
+
+env:
+  BLOOD_VERSION: "0.0.22"
+  WATCH_URL: "https://blood-watch.kit-langton.workers.dev/data/latest.json"
+
+jobs:
+  pipeline:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./catalogue/.github/actions/setup-drip
+        with:
+          drip-source: ${{ github.workspace }}
+      - name: Check every entry against GitHub
+        working-directory: catalogue
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: drip-cat check apps
+      - name: Scout
+        working-directory: catalogue
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl -fsSL -m 60 "$WATCH_URL" -o "$RUNNER_TEMP/latest.json"
+          mkdir -p .scout
+          drip-cat scout apps --watch "$RUNNER_TEMP/latest.json" --state .scout/state.json --out "$RUNNER_TEMP/found" --max "${{ inputs.max }}"
+          rm -rf discovered && mkdir -p discovered && cp -r "$RUNNER_TEMP/found/apps" discovered/apps
+          for d in "$RUNNER_TEMP"/found/*/; do
+            n=$(basename "$d"); [ "$n" = apps ] && continue
+            mkdir -p "discovered/$n" && cp "$d"*.readme.md "discovered/$n"/ 2>/dev/null || true
+          done
+          echo "not-reviewed programs: $(ls discovered/apps | wc -l)"
+          jq -c '.updates[]' "$RUNNER_TEMP/found/scout.json" | while read -r u; do echo "would open PR: $u"; done
+      - name: Build the catalogue apps (Linux)
+        working-directory: catalogue
+        run: drip-cat build apps --all --out out || true
+      - name: Sign both lists (development key)
+        working-directory: catalogue
+        env:
+          DRIP_SIGNING_KEY: ${{ secrets.DRIP_DEV_KEY }}
+        run: |
+          bash .github/scripts/sign-lists.sh out rel
+          drip-cat verify rel/index.json 3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c || true
+          jq '{serial, apps: (.apps|length), linux_builds: ([.apps[].builds[] | select(.status=="ok")] | length)}' rel/index.json
+          jq '{serial, apps: (.apps|length)}' rel/discovered.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: catalogue-test
+          path: |
+            catalogue/rel/index.json
+            catalogue/rel/index.json.sig
+            catalogue/rel/discovered.json
+            catalogue/rel/discovered.json.sig
+            catalogue/.scout/state.json
