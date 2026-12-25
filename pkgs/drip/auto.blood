@@ -1,0 +1,115 @@
+namespace drip
+
+// Automatic updates (design 3.6). `drip update --auto` runs from the background job: it follows
+// the settings (mode, pinned apps), holds back updates whose licence or "listed by" changed,
+// and records what it did in <home>/updates.log and <home>/auto.json for the window.
+
+/// One automatic update, shown on the window's home page until dismissed or undone.
+@derive(std.Json, Eq)
+pub struct AutoDone {
+    pub id: str,
+    pub from: str,
+    pub to: str,
+    /// RFC 3339, UTC.
+    pub at: str,
+}
+
+/// An update held back for the user to approve, with the reason.
+@derive(std.Json, Eq)
+pub struct AutoHeld {
+    pub id: str,
+    pub to: str,
+    pub why: str,
+}
+
+@derive(std.Json, Eq)
+pub struct AutoReport {
+    pub at: str = "",
+    pub done: Vec<AutoDone> = [],
+    pub held: Vec<AutoHeld> = [],
+    pub failed: Vec<str> = [],
+}
+
+pub fn Layout.auto_file(l: Layout) -> str { std.path.join(l.home, "auto.json") }
+pub fn Layout.log_file(l: Layout) -> str { std.path.join(l.home, "updates.log") }
+
+pub fn load_auto(l: Layout) -> AutoReport needs { std.sys.Fs } {
+    if !exists(l.auto_file()) { return AutoReport {} }
+    let bytes = std.sys.Fs.read(l.auto_file()) catch { std.sys.IoError { .. } => return AutoReport {} }
+    let text = std.text.from_utf8(bytes) catch { std.Malformed { .. } => return AutoReport {} }
+    std.json.decode<AutoReport>(text) catch { std.json.Bad { .. } => AutoReport {} }
+}
+
+pub fn save_auto(l: Layout, r: AutoReport) needs { std.sys.Fs } fails { DripError } {
+    make_dirs(l.home)?
+    write_atomic(l.auto_file(), std.bytes.of_str(std.json.encode(r)))?
+}
+
+/// Forgets the "updated automatically" line for `id` (after Undo or when dismissed).
+pub fn dismiss_auto(l: Layout, id: str) needs { std.sys.Fs } fails { DripError } {
+    let r = load_auto(l)
+    let kept: Vec<AutoDone> = []
+    for d in r.done { if d.id != id { kept.push(d.clone()) } }
+    r.done = kept
+    save_auto(l, r)?
+}
+
+fn append_log(l: Layout, lines: Vec<str>) needs { std.sys.Fs } fails { DripError } {
+    if lines.is_empty() { return }
+    make_dirs(l.home)?
+    let old: Vec<u8> = if exists(l.log_file()) { read_file(l.log_file())? } else { [] }
+    // Keep the log small: the last ~64 KB is plenty to see what happened recently.
+    let start = if old.len() > 65536 { old.len() - 65536 } else { 0 }
+    let out: Vec<u8> = []
+    for b in old[start..old.len()] { out.push(b) }
+    for line in lines { for b in std.bytes.of_str("$line\n") { out.push(b) } }
+    write_atomic(l.log_file(), out)?
+}
+
+/// Why an update must wait for the user, or "" when it may install by itself.
+pub fn hold_reason(cur: InstalledApp, app: drip.core.IndexApp) -> str {
+    if !cur.licence.is_empty() && cur.licence != app.licence { return "licence changed from ${cur.licence} to ${app.licence}" }
+    if cur.listed_by == "author" && app.listed_by != "author" { return "now listed by the community, not its author" }
+    ""
+}
+
+/// One automatic pass. `now` is the RFC 3339 time to record. Returns what happened; with mode
+/// "off" it does nothing at all (no network).
+pub fn auto_update(l: Layout, src: Source, platform: drip.core.Platform, now: str) -> AutoReport
+    needs { http.Client, std.sys.Fs } fails { DripError } {
+    let s = load_settings(l)
+    let report = load_auto(l)
+    report.at = now.clone()
+    report.held = []
+    report.failed = []
+    if s.updates == "off" { return report }
+    let ix = refresh(l, src)?
+    let log: Vec<str> = []
+    for cur in load_state(l)?.apps {
+        if s.is_pinned(cur.id) { continue }
+        let .Some(app) = ix.find(cur.id) else { continue }
+        if app.commit == cur.commit || app.build_for(platform).is_none() { continue }
+        let why = if s.updates == "ask" { "waiting for you (updates are set to ask first)" } else { hold_reason(cur, app) }
+        if !why.is_empty() {
+            report.held.push(AutoHeld { id: cur.id.clone(), to: app.commit.clone(), why: why.clone() })
+            log.push("$now held ${cur.id} ${short(app.commit)}: $why")
+            continue
+        }
+        match try update(l, ix, cur.id, platform) {
+            .Ok(_) => {
+                let kept: Vec<AutoDone> = []
+                for d in report.done { if d.id != cur.id { kept.push(d.clone()) } }
+                kept.push(AutoDone { id: cur.id.clone(), from: cur.commit.clone(), to: app.commit.clone(), at: now.clone() })
+                report.done = kept
+                log.push("$now updated ${cur.id} ${short(cur.commit)} -> ${short(app.commit)}")
+            }
+            .Err(DripError { msg }) => {
+                report.failed.push("${cur.id}: $msg")
+                log.push("$now failed ${cur.id}: $msg")
+            }
+        }
+    }
+    append_log(l, log)?
+    save_auto(l, report)?
+    report
+}

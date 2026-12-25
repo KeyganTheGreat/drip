@@ -7,6 +7,7 @@ const SEED: str = "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a
 const PUB: str = "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"
 const C1: str = "1111111111111111111111111111111111111111"
 const C2: str = "2222222222222222222222222222222222222222"
+const C3: str = "3333333333333333333333333333333333333333"
 
 fn tgz(name: str, bytes: [u8], mode: u32) -> Vec<u8> {
     let out: Vec<u8> = []
@@ -217,4 +218,128 @@ test "an app without a README has none" {
         let .Some(app) = ix.find("tool") else { assert false; return }
         assert readme(l, app)? == .None
     }
+}
+
+/// Rewrites the published index with `edit` applied and signs it again.
+fn republish(root: str, edit: (mut drip.core.Index) -> ()) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let server = std.path.join(root, "server")
+    let ix = std.json.decode<drip.core.Index>(std.sys.Fs.read_text(std.path.join(server, "index.json"))?) catch { _ => fail std.Malformed { at: 0 } }
+    edit(mut ix)
+    let json = std.json.encode(ix)
+    std.sys.write_text(std.path.join(server, "index.json"), json)?
+    std.sys.write_text(std.path.join(server, "index.json.sig"), drip.core.sign_hex(SEED, std.bytes.of_str(json))?)?
+}
+
+test "automatic updates follow the mode, pins and hold-back rules" {
+    provide { http.Client.Host } {
+        let t = std.r#test.TempDir.with_prefix("drip-auto")?
+        defer t.close_quiet()
+        let root = t.path()
+        let l = layout(root)
+        let p = drip.core.this_platform()
+        let ix1 = refresh(l, publish(root, 1, C1, "v1", false)?)?
+        install(l, ix1, "tool", p)?
+
+        // Off: nothing happens, not even a download.
+        save_settings(l, Settings { updates: "off" })?
+        let src2 = publish(root, 2, C2, "v2", false)?
+        let r0 = auto_update(l, src2, p, "2026-12-25T10:00:00Z")?
+        assert r0.done.is_empty() && r0.held.is_empty()
+        assert load_state(l)?.find("tool").map { move a => a.commit } == .Some(C1)
+
+        // Ask: held, not installed.
+        save_settings(l, Settings { updates: "ask" })?
+        let r1 = auto_update(l, src2, p, "2026-12-25T11:00:00Z")?
+        assert r1.held.len() == 1 && r1.done.is_empty()
+
+        // Pinned: skipped entirely.
+        save_settings(l, Settings { updates: "auto", pinned: ["tool"] })?
+        let r2 = auto_update(l, src2, p, "2026-12-25T12:00:00Z")?
+        assert r2.held.is_empty() && r2.done.is_empty()
+
+        // Auto: installed, recorded, logged.
+        save_settings(l, Settings {})?
+        let r3 = auto_update(l, src2, p, "2026-12-25T13:12:00Z")?
+        assert r3.done == [AutoDone { id: "tool", from: C1, to: C2, at: "2026-12-25T13:12:00Z" }]
+        assert load_state(l)?.find("tool").map { move a => a.commit } == .Some(C2)
+        assert load_auto(l).done.len() == 1
+        assert std.sys.Fs.read_text(l.log_file())?.contains("updated tool 111111111111 -> 222222222222")
+        dismiss_auto(l, "tool")?
+        assert load_auto(l).done.is_empty()
+
+        // A licence change waits for the user even in auto mode.
+        let src3 = publish(root, 3, C3, "v3", false)?
+        republish(root) { mut ix => ix.apps[0].licence = "GPL-3.0" }?
+        let r4 = auto_update(l, src3, p, "2026-12-25T14:00:00Z")?
+        assert r4.done.is_empty()
+        assert r4.held[0].why == "licence changed from MIT to GPL-3.0"
+        assert load_state(l)?.find("tool").map { move a => a.commit } == .Some(C2)
+    }
+}
+
+test "version comparison" {
+    assert drip.core.is_newer("0.2.0", "0.1.9")
+    assert drip.core.is_newer("1.0.0", "0.9.9")
+    assert !drip.core.is_newer("0.1.0", "0.1.0")
+    assert !drip.core.is_newer("0.0.9", "0.1.0")
+    assert !drip.core.is_newer("", "0.1.0")
+}
+
+fn client_archive(p: drip.core.Platform, body: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let w = tar.Writer.new()
+    for name in client_files(p) {
+        let bytes = std.bytes.of_str("$body $name")
+        let h = tar.Header.file(name, bytes.len())
+        h.mode = 493
+        w.write_entry(h, bytes, mut out) ?? ()
+    }
+    w.finish(mut out) ?? ()
+    std.compress.gzip.compress(out)
+}
+
+test "Drip updates itself: checked, swapped beside the running files, .old cleaned next start" {
+    provide { http.Client.Host } {
+        let t = std.r#test.TempDir.with_prefix("drip-self")?
+        defer t.close_quiet()
+        let root = t.path()
+        let p = drip.core.this_platform()
+        let bin = std.path.join(root, "app")
+        std.sys.Fs.make_dir_all(bin)?
+        for name in client_files(p) { std.sys.write_text(std.path.join(bin, name), "old $name")? }
+        let archive = client_archive(p, "new")
+        std.sys.Fs.write(std.path.join(root, "drip.tar.gz"), archive)?
+        let good = drip.core.Build {
+            platform: p.name(), status: "ok", file: "drip.tar.gz", url: "file://${std.path.join(root, "drip.tar.gz")}",
+            sha256: std.enc.hex_32(std.crypto.sha256(archive)), size: archive.len(),
+        }
+        let ix = drip.core.Index { serial: 1, blood: "0.0.22", client: drip.core.Client { version: "9.0.0", builds: [good.clone()] } }
+
+        // A wrong checksum changes nothing.
+        let bad = drip.core.Index { serial: 1, blood: "0.0.22", client: drip.core.Client { version: "9.0.0", builds: [drip.core.Build { sha256: "00", ..good }] } }
+        assert (try self_update(bad, bin, p)).is_err()
+        assert std.sys.Fs.read_text(std.path.join(bin, exe_name("drip", p)))? == "old ${exe_name("drip", p)}"
+
+        assert self_update(ix, bin, p)?.starts_with("updated Drip $VERSION -> 9.0.0")
+        let name = exe_name("drip", p)
+        assert std.sys.Fs.read_text(std.path.join(bin, name))? == "new $name"
+        assert std.sys.Fs.read_text(std.path.join(bin, "$name.old"))? == "old $name"
+        cleanup_old(bin, p)
+        assert !exists(std.path.join(bin, "$name.old"))
+
+        // Same or older version: nothing to do.
+        let same = drip.core.Index { serial: 1, blood: "0.0.22", client: drip.core.Client { version: VERSION } }
+        assert self_update(same, bin, p)? == "Drip $VERSION is up to date"
+    }
+}
+
+test "the background-job wrapper carries Drip's folders and app list" {
+    let l = Layout { home: "/h/drip", bin: "/h/bin" }
+    let sh = wrapper_text(l, "/opt/drip", "file:///x/index.json", .LinuxX64)
+    assert sh.contains("export DRIP_HOME='/h/drip'")
+    assert sh.contains("exec '/opt/drip' update --auto >> '/h/drip/auto-run.log' 2>&1")
+    let cmd = wrapper_text(Layout { home: "C:\\d", bin: "C:\\b" }, "C:\\p\\drip.exe", "https://e/i.json", .WindowsX64)
+    assert cmd.contains("set \"DRIP_INDEX_URL=https://e/i.json\"\r\n")
+    assert cmd.contains("\"C:\\p\\drip.exe\" update --auto")
+    assert systemd_timer().contains("OnUnitActiveSec=6h")
 }

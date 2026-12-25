@@ -45,6 +45,14 @@ pub struct IndexApp {
     pub readme: Readme = Readme {},
 }
 
+/// Drip's own release, so clients can update themselves. Each build is a .tar.gz holding the
+/// `drip` and `drip-store` programs for one platform.
+@derive(std.Json, Eq)
+pub struct Client {
+    pub version: str = "",
+    pub builds: Vec<Build> = [],
+}
+
 @derive(std.Json, Eq)
 pub struct Index {
     pub schema: u64 = 1,
@@ -52,6 +60,7 @@ pub struct Index {
     /// Blood version every app in this index was built with.
     pub blood: str,
     pub apps: Vec<IndexApp> = [],
+    pub client: Client = Client {},
 }
 
 pub fn Kind.name(k: Kind) -> str { match k { .Terminal => "terminal", .Desktop => "desktop" } }
@@ -104,4 +113,21 @@ pub fn verify_hex(public_hex: str, message: [u8], sig_hex: str) -> bool {
     let sig = std.enc.hex_decode_vec(sig_hex.trim()) catch { std.Malformed { .. } => return false }
     if sig.len() != 64 { return false }
     std.crypto.ed25519_verify_bytes(key, message, sig) == .Valid
+}
+
+pub fn Client.build_for(c: Client, platform: Platform) -> Option<Build> {
+    for b in c.builds { if b.platform == platform.name() && b.status == "ok" { return .Some(b.clone()) } }
+    .None
+}
+
+/// True when version `a` (x.y.z) is newer than `b`. Anything unparsable counts as 0.
+pub fn is_newer(a: str, b: str) -> bool {
+    let pa = a.split(".")
+    let pb = b.split(".")
+    for i in 0..3 {
+        let x = if i < pa.len() { std.num.parse_u64(pa[i]) ?? 0 } else { 0 }
+        let y = if i < pb.len() { std.num.parse_u64(pb[i]) ?? 0 } else { 0 }
+        if x != y { return x > y }
+    }
+    false
 }

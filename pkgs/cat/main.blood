@@ -7,6 +7,7 @@ usage:
   drip-cat check  <apps-dir> [--offline]          validate entries (GitHub checks unless --offline)
   drip-cat build  <apps-dir> <id>|--all --out DIR  build entries for this machine's platform
   drip-cat index  <apps-dir> --out DIR --serial N --base-url URL   write DIR/index.json
+                  [--client-dir DIR --client-version X.Y.Z]       also list Drip's own release
   drip-cat keygen <key-file>                       new signing key; prints the public key
   drip-cat sign   <file> --key <key-file>          write <file>.sig
   drip-cat verify <file> <public-key-hex>          exit 0 only if <file>.sig is valid
@@ -81,6 +82,11 @@ fn cmd_index(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Proce
     let .Some(base) = flag(a, "--base-url") else { return usage() }
     let serial = std.num.parse_u64(serial_s) catch { std.Malformed { .. } | std.Overflow { .. } => { std.sys.Stdio.eprintln("--serial must be a whole number"); return 2 } }
     let (ix, skipped) = make_index(a[1], out, base, serial, blood_version())?
+    // Optional: Drip's own release, so clients can update themselves.
+    if flag(a, "--client-dir") is .Some(cdir) {
+        let .Some(cver) = flag(a, "--client-version") else { return usage() }
+        ix.client = load_client(cdir, cver, base)
+    }
     for s in skipped { std.sys.Stdio.write_out("skip $s (run drip-cat check)\n")? }
     std.sys.write_text(std.path.join(out, "index.json"), std.json.encode(ix))?
     std.sys.Stdio.write_out("wrote ${std.path.join(out, "index.json")}: ${ix.apps.len()} apps, serial $serial\n")?

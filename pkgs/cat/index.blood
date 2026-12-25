@@ -46,3 +46,18 @@ pub fn make_index(apps_dir: str, out: str, base_url: str, serial: u64, blood: st
     }
     (ix, skipped)
 }
+
+/// Drip's own release for the index: `<dir>/drip-<platform>.tar.gz` for each platform found.
+pub fn load_client(dir: str, version: str, base_url: str) -> drip.core.Client needs { std.sys.Fs } {
+    let c = drip.core.Client { version: version.clone() }
+    for p in [drip.core.Platform.LinuxX64, drip.core.Platform.WindowsX64, drip.core.Platform.MacosArm64] {
+        let file = "drip-${p.name()}.tar.gz"
+        let path = std.path.join(dir, file)
+        let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => continue }
+        c.builds.push(drip.core.Build {
+            platform: p.name(), status: "ok", file: file.clone(), url: "$base_url/$file",
+            sha256: std.enc.hex_32(std.crypto.sha256(bytes)), size: bytes.len(),
+        })
+    }
+    c
+}

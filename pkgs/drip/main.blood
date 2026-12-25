@@ -20,6 +20,10 @@ usage:
   drip update [<app>...]    update apps (all when none named)
   drip rollback <app>       go back to the version before the last update
   drip remove <app>...      uninstall apps
+  drip update --auto        one automatic pass, as the background job runs it
+  drip auto on|off|status   the background job for automatic updates
+  drip self-update          update Drip itself
+  drip version              Drip's version
 """
 
 fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$s\n") ?? () }
@@ -58,7 +62,7 @@ fn path_hint(l: Layout) needs { std.sys.Env, std.sys.Stdio } {
     if !path.contains(l.bin) { say("note: ${l.bin} is not on your PATH; add it to run apps by name") }
 }
 
-fn run(a: Vec<str>) -> u8 needs { http.Client, std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { DripError } {
+fn run(a: Vec<str>) -> u8 needs { http.Client, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } fails { DripError } {
     if a.is_empty() { std.sys.Stdio.eprintln(USAGE); return 2 }
     let l = default_layout()?
     let src = Source { index_url: std.sys.Env.var("DRIP_INDEX_URL") ?? DEFAULT_INDEX_URL, public_key: PUBLIC_KEY }
@@ -72,6 +76,33 @@ fn run(a: Vec<str>) -> u8 needs { http.Client, std.sys.Fs, std.sys.Stdio, std.sy
         return 0
     }
     if c == "list" { cmd_list(l)?; return 0 }
+    if c == "version" { say("drip $VERSION"); return 0 }
+    let exe = std.sys.Process.self_path() catch { std.sys.IoError { .. } => fail oops("cannot find where drip is installed") }
+    let exe_dir = std.path.parent(exe) ?? "."
+    cleanup_old(exe_dir, platform)
+    if c == "auto" && rest.len() == 1 {
+        let home_dir = std.sys.home_dir() ?? ""
+        let startup = startup_dir(platform)
+        if rest[0] == "on" {
+            say(schedule_on(l, std.path.join(exe_dir, exe_name("drip", platform)), src.index_url, platform, home_dir, startup)?)
+            let st = load_settings(l)
+            if st.updates == "off" { st.updates = "auto"; save_settings(l, st)? }
+            return 0
+        }
+        if rest[0] == "off" {
+            say(schedule_off(l, platform, home_dir, startup)?)
+            let st = load_settings(l)
+            st.updates = "off"
+            save_settings(l, st)?
+            return 0
+        }
+        if rest[0] == "status" {
+            say("background job: ${schedule_status(l, platform)}; mode: ${load_settings(l).updates}")
+            let r = load_auto(l)
+            if !r.at.is_empty() { say("last automatic pass: ${r.at}") }
+            return 0
+        }
+    }
     if c == "rollback" && rest.len() == 1 { say(rollback(l, rest[0], platform)?); return 0 }
     if c == "remove" && !rest.is_empty() {
         for id in rest { say(remove(l, id, platform)?) }
@@ -97,6 +128,18 @@ fn run(a: Vec<str>) -> u8 needs { http.Client, std.sys.Fs, std.sys.Stdio, std.sy
         path_hint(l)
         return 0
     }
+    if c == "update" && rest.len() == 1 && rest[0] == "--auto" {
+        let now = std.time.format_rfc3339(std.sys.Clock.wall())
+        let r = auto_update(l, src, platform, now)?
+        for d in r.done { say("updated ${d.id} ${short(d.from)} -> ${short(d.to)}") }
+        for h in r.held { say("held ${h.id}: ${h.why}") }
+        for f in r.failed { say("failed $f") }
+        if load_settings(l).self_update && exists(l.index_file()) {
+            say(self_update(cached_index(l, src)?, exe_dir, platform) catch { DripError { msg } => "Drip self-update: $msg" })
+        }
+        return if r.failed.is_empty() { 0 } else { 1 }
+    }
+    if c == "self-update" { say(self_update(refresh(l, src)?, exe_dir, platform)?); return 0 }
     if c == "update" {
         let fresh = refresh(l, src)?
         let ids: Vec<str> = []
@@ -107,6 +150,13 @@ fn run(a: Vec<str>) -> u8 needs { http.Client, std.sys.Fs, std.sys.Stdio, std.sy
     }
     std.sys.Stdio.eprintln(USAGE)
     2
+}
+
+/// The Windows Startup folder, "" elsewhere or when it cannot be found.
+pub fn startup_dir(platform: drip.core.Platform) -> str needs { std.sys.Env } {
+    if platform != .WindowsX64 { return "" }
+    let appdata = std.sys.Env.var("APPDATA") ?? ""
+    if appdata.is_empty() { "" } else { std.path.join(appdata, "Microsoft\\Windows\\Start Menu\\Programs\\Startup") }
 }
 
 pub fn main() -> u8 {

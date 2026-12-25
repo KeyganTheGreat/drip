@@ -16,6 +16,10 @@ pub struct InstalledApp {
     pub previous_commit: str = "",
     pub previous_dir: str = "",
     pub previous_sha256: str = "",
+    /// Licence and "listed by" when installed or last updated; an automatic update that changes
+    /// either waits for the user. "" in states written before these were recorded.
+    pub licence: str = "",
+    pub listed_by: str = "",
 }
 
 @derive(std.Json, Eq)

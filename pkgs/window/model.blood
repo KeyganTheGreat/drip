@@ -25,6 +25,9 @@ pub enum Msg {
     SetUpdates { mode: str }
     TogglePin { id: str }
     ToggleSelfUpdate
+    /// "Undo" on an automatic update: go back and keep the app at that version.
+    UndoAuto { id: str }
+    DismissAuto { id: str }
 }
 
 /// An action waiting for its `Run` message.
@@ -49,6 +52,12 @@ pub struct State {
     pub readme_for: str = "",
     pub readme: Vec<Block> = [],
     pub readme_note: str = "",
+    /// Folder holding drip-store and drip (the background job runs drip from here).
+    pub exe_dir: str = "",
+    pub home_dir: str = "",
+    pub startup_dir: str = "",
+    /// What the last automatic pass did.
+    pub auto: drip.AutoReport = drip.AutoReport {},
 }
 
 pub fn State.apps(s: State) -> Vec<drip.core.IndexApp> {
@@ -93,6 +102,7 @@ pub fn State.visible(s: State) -> Vec<drip.core.IndexApp> {
 pub fn init(l: drip.Layout, src: drip.Source, platform: drip.core.Platform) -> State needs { http.Client, std.sys.Fs } {
     let s = State { layout: l.clone(), source: src.clone(), platform }
     s.settings = drip.load_settings(l)
+    s.auto = drip.load_auto(l)
     s.installed = drip.load_state(l) catch { drip.DripError { msg } => { s.error = msg.clone(); drip.State {} } }
     let cached = drip.exists(l.index_file())
     let got = if cached { try drip.cached_index(l, src) } else { try drip.refresh(l, src) }
@@ -121,6 +131,21 @@ fn load_readme(mut s: State, id: str) needs { http.Client, std.sys.Fs } {
 
 fn save_settings(mut s: State) needs { std.sys.Fs } {
     drip.save_settings(s.layout, s.settings) catch { drip.DripError { msg } => s.error = msg.clone() }
+}
+
+/// Puts the background job in line with the update mode: on for "auto" and "ask", off for "off".
+fn apply_schedule(mut s: State) needs { std.sys.Fs, std.sys.Process } {
+    if s.exe_dir.is_empty() { return }
+    let r = if s.settings.updates == "off" {
+        try drip.schedule_off(s.layout, s.platform, s.home_dir, s.startup_dir)
+    } else {
+        let exe = std.path.join(s.exe_dir, drip.exe_name("drip", s.platform))
+        try drip.schedule_on(s.layout, exe, s.source.index_url, s.platform, s.home_dir, s.startup_dir)
+    }
+    match r {
+        .Ok(line) => s.note = line
+        .Err(drip.DripError { msg }) => s.error = msg.clone()
+    }
 }
 
 fn do_job(mut s: State, move job: Job) -> str needs { http.Client, std.sys.Fs } fails { drip.DripError } {
@@ -160,7 +185,7 @@ fn start(mut s: State, move job: Job, mut cmds: ui.Cmds<Msg>) {
     cmds.after(std.time.millis(30), .Run)
 }
 
-pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { http.Client, std.sys.Fs } {
+pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { http.Client, std.sys.Fs, std.sys.Process } {
     match msg {
         .Home => s.page = .Home
         .OpenSettings => s.page = .Settings
@@ -177,7 +202,22 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Remove { id } => start(mut s, .Remove { id }, mut cmds)
         .Run => run_job(mut s)
         .SetPalette { id } => { s.settings.palette = id; save_settings(mut s) }
-        .SetUpdates { mode } => { s.settings.updates = mode; save_settings(mut s) }
+        .SetUpdates { mode } => { s.settings.updates = mode; save_settings(mut s); apply_schedule(mut s) }
+        .UndoAuto { id } => {
+            if !s.settings.is_pinned(id) { s.settings.toggle_pin(id) }
+            save_settings(mut s)
+            match try drip.rollback(s.layout, id, s.platform) {
+                .Ok(line) => s.note = "$line; kept at that version"
+                .Err(drip.DripError { msg: why }) => s.error = why.clone()
+            }
+            drip.dismiss_auto(s.layout, id) catch { drip.DripError { msg: why } => s.error = why.clone() }
+            s.auto = drip.load_auto(s.layout)
+            reload_installed(mut s)
+        }
+        .DismissAuto { id } => {
+            drip.dismiss_auto(s.layout, id) catch { drip.DripError { msg: why } => s.error = why.clone() }
+            s.auto = drip.load_auto(s.layout)
+        }
         .TogglePin { id } => { s.settings.toggle_pin(id); save_settings(mut s) }
         .ToggleSelfUpdate => { s.settings.self_update = !s.settings.self_update; save_settings(mut s) }
     }

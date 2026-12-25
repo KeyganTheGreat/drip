@@ -2,11 +2,17 @@ namespace drip.window
 
 // Drip's store window. Same folders, app list and key as the `drip` command.
 
-pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env } {
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     provide { http.Client.Host, ui.WindowHost } {
         let l = drip.default_layout() catch { drip.DripError { msg } => { std.sys.Stdio.eprintln("drip: $msg"); return 1 } }
         let src = drip.Source { index_url: std.sys.Env.var("DRIP_INDEX_URL") ?? drip.DEFAULT_INDEX_URL, public_key: drip.PUBLIC_KEY }
-        let s = init(l, src, drip.core.this_platform())
+        let platform = drip.core.this_platform()
+        let s = init(l, src, platform)
+        let exe = std.sys.Process.self_path() ?? ""
+        s.exe_dir = std.path.parent(exe) ?? ""
+        s.home_dir = std.sys.home_dir() ?? ""
+        s.startup_dir = drip.startup_dir(platform)
+        if !s.exe_dir.is_empty() { drip.cleanup_old(s.exe_dir, platform) }
         // `--open <app>` starts on that app's page, `--settings` on Settings.
         let a = std.os.args()
         for i in 0..a.len() {

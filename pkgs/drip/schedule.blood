@@ -1,0 +1,135 @@
+namespace drip
+
+// The background job behind automatic updates (design 3.6): runs `drip update --auto` at
+// log-on and every 6 hours, as the user, without admin rights. Drip writes a small wrapper
+// script into <home> that carries the folders and app-list address in use, so the job sees the
+// same Drip the user set up.
+//   Windows: two Task Scheduler tasks under "Drip\" (log-on, every 6 h), run hidden via conhost.
+//   Linux:   systemd user timer drip-updates.timer.
+//   macOS:   launchd agent org.drip.updates.
+
+pub const TASK_FOLDER: str = "Drip"
+
+pub fn wrapper_path(l: Layout, platform: drip.core.Platform) -> str {
+    std.path.join(l.home, if platform == .WindowsX64 { "drip-auto.cmd" } else { "drip-auto.sh" })
+}
+
+fn quote_sh(s: str) -> str { "'${s.replace("'", "'\\''")}'" }
+
+/// The wrapper script: sets the Drip folders and app list, then runs one automatic pass and
+/// appends its output to <home>/auto-run.log.
+pub fn wrapper_text(l: Layout, drip_exe: str, index_url: str, platform: drip.core.Platform) -> str {
+    let log = std.path.join(l.home, "auto-run.log")
+    if platform == .WindowsX64 {
+        "@echo off\r\nrem Written by Drip for automatic updates. Turn them off in Drip's Settings.\r\nset \"DRIP_HOME=${l.home}\"\r\nset \"DRIP_BIN=${l.bin}\"\r\nset \"DRIP_INDEX_URL=$index_url\"\r\n\"$drip_exe\" update --auto >> \"$log\" 2>&1\r\n"
+    } else {
+        "#!/bin/sh\n# Written by Drip for automatic updates. Turn them off in Drip's Settings.\nexport DRIP_HOME=${quote_sh(l.home)}\nexport DRIP_BIN=${quote_sh(l.bin)}\nexport DRIP_INDEX_URL=${quote_sh(index_url)}\nexec ${quote_sh(drip_exe)} update --auto >> ${quote_sh(log)} 2>&1\n"
+    }
+}
+
+pub fn systemd_service(wrapper: str) -> str {
+    "[Unit]\nDescription=Drip automatic app updates\n\n[Service]\nType=oneshot\nExecStart=/bin/sh \"$wrapper\"\n"
+}
+
+pub fn systemd_timer() -> str {
+    "[Unit]\nDescription=Drip automatic app updates, at log-on and every 6 hours\n\n[Timer]\nOnStartupSec=2min\nOnUnitActiveSec=6h\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n"
+}
+
+pub fn launchd_plist(wrapper: str) -> str {
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>org.drip.updates</string>\n<key>ProgramArguments</key><array><string>/bin/sh</string><string>$wrapper</string></array>\n<key>RunAtLoad</key><true/>\n<key>StartInterval</key><integer>21600</integer>\n</dict></plist>\n"
+}
+
+fn run_quiet(program: str, move args: Vec<str>) -> (bool, str) needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    cmd.args = args
+    match try std.sys.Process.run_status(cmd) {
+        .Ok(out) => (out.status == std.sys.Exit.Code { code: 0 }, "${out.stdout}${out.stderr}".trim().clone()),
+        .Err(std.sys.IoError { .. }) => (false, "could not start $program"),
+    }
+}
+
+fn config_home(home_dir: str) -> str { std.path.join(home_dir, ".config") }
+
+/// Turns the background job on (idempotent). `home_dir` is the user's home folder and
+/// `startup_dir` the Windows Startup folder (used only if a log-on task is refused).
+pub fn schedule_on(l: Layout, drip_exe: str, index_url: str, platform: drip.core.Platform, home_dir: str, startup_dir: str) -> str
+    needs { std.sys.Fs, std.sys.Process } fails { DripError } {
+    make_dirs(l.home)?
+    let wrapper = wrapper_path(l, platform)
+    write_atomic(wrapper, std.bytes.of_str(wrapper_text(l, drip_exe, index_url, platform)))?
+    match platform {
+        .WindowsX64 => {
+            let action = "conhost.exe --headless \"$wrapper\""
+            let (ok, out) = run_quiet("schtasks", ["/Create", "/F", "/TN", "$TASK_FOLDER\\Updates every 6 hours", "/SC", "HOURLY", "/MO", "6", "/TR", action.clone()])
+            if !ok { fail oops("could not create the update task: $out") }
+            let (ok2, _) = run_quiet("schtasks", ["/Create", "/F", "/TN", "$TASK_FOLDER\\Updates at log-on", "/SC", "ONLOGON", "/TR", action.clone()])
+            if ok2 { return "automatic updates on: Task Scheduler, at log-on and every 6 hours" }
+            // Some accounts may not create log-on tasks; the Startup folder does the same job.
+            if startup_dir.is_empty() { return "automatic updates on: every 6 hours (no log-on task allowed)" }
+            write_atomic(std.path.join(startup_dir, "Drip updates.cmd"), std.bytes.of_str("@start \"\" /min conhost.exe --headless \"$wrapper\"\r\n"))?
+            "automatic updates on: every 6 hours (Task Scheduler) and at log-on (Startup folder)"
+        }
+        .LinuxX64 => {
+            let dir = std.path.join(config_home(home_dir), "systemd/user")
+            make_dirs(dir)?
+            write_atomic(std.path.join(dir, "drip-updates.service"), std.bytes.of_str(systemd_service(wrapper)))?
+            write_atomic(std.path.join(dir, "drip-updates.timer"), std.bytes.of_str(systemd_timer()))?
+            let _ = run_quiet("systemctl", ["--user", "daemon-reload"])
+            let (ok, out) = run_quiet("systemctl", ["--user", "enable", "--now", "drip-updates.timer"])
+            if !ok { fail oops("could not start the update timer: $out") }
+            "automatic updates on: systemd user timer drip-updates.timer, at log-on and every 6 hours"
+        }
+        .MacosArm64 => {
+            let dir = std.path.join(home_dir, "Library/LaunchAgents")
+            make_dirs(dir)?
+            let plist = std.path.join(dir, "org.drip.updates.plist")
+            write_atomic(plist, std.bytes.of_str(launchd_plist(wrapper)))?
+            let _ = run_quiet("launchctl", ["unload", plist.clone()])
+            let (ok, out) = run_quiet("launchctl", ["load", "-w", plist.clone()])
+            if !ok { fail oops("could not load the update agent: $out") }
+            "automatic updates on: launchd agent org.drip.updates, at log-on and every 6 hours"
+        }
+    }
+}
+
+/// Turns the background job off and removes everything `schedule_on` created.
+pub fn schedule_off(l: Layout, platform: drip.core.Platform, home_dir: str, startup_dir: str) -> str
+    needs { std.sys.Fs, std.sys.Process } fails { DripError } {
+    match platform {
+        .WindowsX64 => {
+            let _ = run_quiet("schtasks", ["/Delete", "/F", "/TN", "$TASK_FOLDER\\Updates every 6 hours"])
+            let _ = run_quiet("schtasks", ["/Delete", "/F", "/TN", "$TASK_FOLDER\\Updates at log-on"])
+            if !startup_dir.is_empty() { remove_file(std.path.join(startup_dir, "Drip updates.cmd"))? }
+        }
+        .LinuxX64 => {
+            let _ = run_quiet("systemctl", ["--user", "disable", "--now", "drip-updates.timer"])
+            let dir = std.path.join(config_home(home_dir), "systemd/user")
+            remove_file(std.path.join(dir, "drip-updates.timer"))?
+            remove_file(std.path.join(dir, "drip-updates.service"))?
+            let _ = run_quiet("systemctl", ["--user", "daemon-reload"])
+        }
+        .MacosArm64 => {
+            let plist = std.path.join(home_dir, "Library/LaunchAgents/org.drip.updates.plist")
+            let _ = run_quiet("launchctl", ["unload", "-w", plist.clone()])
+            remove_file(plist)?
+        }
+    }
+    remove_file(wrapper_path(l, platform))?
+    "automatic updates off: background job removed"
+}
+
+/// Whether the background job is in place (looks for what `schedule_on` writes).
+pub fn schedule_status(l: Layout, platform: drip.core.Platform) -> str needs { std.sys.Fs, std.sys.Process } {
+    if !exists(wrapper_path(l, platform)) { return "off" }
+    match platform {
+        .WindowsX64 => {
+            let (ok, _) = run_quiet("schtasks", ["/Query", "/TN", "$TASK_FOLDER\\Updates every 6 hours"])
+            if ok { "on" } else { "broken: wrapper present but no scheduled task" }
+        }
+        .LinuxX64 => {
+            let (ok, _) = run_quiet("systemctl", ["--user", "is-enabled", "drip-updates.timer"])
+            if ok { "on" } else { "broken: wrapper present but the timer is not enabled" }
+        }
+        .MacosArm64 => "on",
+    }
+}

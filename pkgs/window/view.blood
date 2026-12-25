@@ -121,8 +121,31 @@ fn mini_row(st: Sty, key: str, name: str, detail: str, button: str, primary: boo
     }
 }
 
+fn when(at: str) -> str {
+    // "2026-12-25T13:12:05Z" -> "2026-12-25 13:12 UTC"
+    if at.len() >= 16 { "${at[0..10]} ${at[11..16]} UTC" } else { at.clone() }
+}
+
+fn auto_lines(s: State, st: Sty, mut v: ui.View<Msg>) {
+    for d in s.auto.done {
+        v.row("auto-${d.id}", ui.Box { gap: 10.0, align: .Center, style: st.card }) { mut v =>
+            v.text_box("t", "Updated automatically ${when(d.at)}: ${d.id} ${drip.short(d.from)} → ${drip.short(d.to)}", .Fill, .Hug, st.label)
+            v.button_styled("what", "What changed", st.btn, .Open { id: d.id.clone() })
+            v.button_styled("undo", "Undo", st.btn, .UndoAuto { id: d.id.clone() })
+            v.button_styled("ok", "OK", st.btn, .DismissAuto { id: d.id.clone() })
+        }
+    }
+    for h in s.auto.held {
+        v.row("held-${h.id}", ui.Box { gap: 10.0, align: .Center, style: st.fault }) { mut v =>
+            v.text_box("t", "Update for ${h.id} waiting for you: ${h.why}", .Fill, .Hug, st.label)
+            v.button_styled("look", "Review", st.btn, .Open { id: h.id.clone() })
+        }
+    }
+}
+
 fn home(s: State, st: Sty, mut v: ui.View<Msg>) {
     v.col("home", ui.Box { gap: 26.0 }) { mut v =>
+        auto_lines(s, st, mut v)
         v.row("blocks", ui.Box { gap: 30.0 }) { mut v =>
             v.col("updates", ui.Box { gap: 10.0 }) { mut v =>
                 v.text("h", "UPDATES", st.h3)

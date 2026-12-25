@@ -136,7 +136,10 @@ pub fn install(l: Layout, ix: drip.core.Index, id: str, platform: drip.core.Plat
     let rel = place_build(l, app, b, platform)?
     let exe = exe_name(id, platform)
     link_launcher(l, id, std.path.join(std.path.join(l.home, rel), exe), platform, false)?
-    st.put(InstalledApp { id: id.clone(), commit: app.commit.clone(), platform: platform.name(), sha256: b.sha256.clone(), dir: rel, exe })
+    st.put(InstalledApp {
+        id: id.clone(), commit: app.commit.clone(), platform: platform.name(), sha256: b.sha256.clone(), dir: rel, exe,
+        licence: app.licence.clone(), listed_by: app.listed_by.clone(),
+    })
     save_state(l, st)?
     "installed $id (${short(app.commit)}); run it as `$id`"
 }
@@ -154,6 +157,7 @@ pub fn update(l: Layout, ix: drip.core.Index, id: str, platform: drip.core.Platf
     st.put(InstalledApp {
         id: id.clone(), commit: app.commit.clone(), platform: platform.name(), sha256: b.sha256.clone(), dir: rel, exe: cur.exe.clone(),
         previous_commit: cur.commit.clone(), previous_dir: cur.dir.clone(), previous_sha256: cur.sha256.clone(),
+        licence: app.licence.clone(), listed_by: app.listed_by.clone(),
     })
     save_state(l, st)?
     "updated $id ${short(cur.commit)} -> ${short(app.commit)} (undo with `drip rollback $id`)"
@@ -168,6 +172,7 @@ pub fn rollback(l: Layout, id: str, platform: drip.core.Platform) -> str needs {
         id: id.clone(), commit: cur.previous_commit.clone(), platform: cur.platform.clone(), sha256: cur.previous_sha256.clone(),
         dir: cur.previous_dir.clone(), exe: cur.exe.clone(),
         previous_commit: cur.commit.clone(), previous_dir: cur.dir.clone(), previous_sha256: cur.sha256.clone(),
+        licence: cur.licence.clone(), listed_by: cur.listed_by.clone(),
     })
     save_state(l, st)?
     "rolled $id back to ${short(cur.previous_commit)}"

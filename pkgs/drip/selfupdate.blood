@@ -1,0 +1,51 @@
+namespace drip
+
+// Drip updating itself (design 3.6). The signed app list names Drip's latest version and its
+// builds. The new programs are checked like any app, written next to the running ones as
+// `<name>.new`, the running file is renamed to `<name>.old` (Windows allows renaming a running
+// program, not overwriting it), and the new one is moved into place. `.old` files are deleted
+// on the next start.
+
+pub const VERSION: str = "0.1.0"
+
+/// The only files a Drip update may replace.
+pub fn client_files(platform: drip.core.Platform) -> Vec<str> { [exe_name("drip", platform), exe_name("drip-store", platform)] }
+
+/// Deletes `.old` files left by the last self-update. Failures are ignored: the next start tries again.
+pub fn cleanup_old(exe_dir: str, platform: drip.core.Platform) needs { std.sys.Fs } {
+    for name in client_files(platform) {
+        let old = std.path.join(exe_dir, "$name.old")
+        // A failure is harmless (the old file stays a little longer); the next start tries again.
+        let _ = try std.sys.Fs.remove(old)
+    }
+}
+
+pub fn self_update(ix: drip.core.Index, exe_dir: str, platform: drip.core.Platform) -> str
+    needs { http.Client, std.sys.Fs } fails { DripError } {
+    let c = ix.client
+    if c.version.is_empty() || !drip.core.is_newer(c.version, VERSION) { return "Drip $VERSION is up to date" }
+    let .Some(b) = c.build_for(platform) else { return "Drip ${c.version} is out, but not built for ${platform.name()} yet" }
+    let bytes = fetch(b.url, b.size + 1)?
+    if bytes.len() != b.size || std.enc.hex_32(std.crypto.sha256(bytes)) != b.sha256 {
+        fail oops("the Drip ${c.version} download does not match the signed list; keeping Drip $VERSION")
+    }
+    let allowed = client_files(platform)
+    let files = unpack(bytes)?
+    for f in files { if !allowed.contains(f.path) { fail oops("the Drip ${c.version} archive holds an unexpected file ${f.path}; keeping Drip $VERSION") } }
+    // Write every new file first, so a failure leaves the running version untouched.
+    for f in files {
+        let next = std.path.join(exe_dir, "${f.path}.new")
+        remove_file(next)?
+        write_new_file(next, f.bytes, 493)?
+    }
+    for f in files {
+        let target = std.path.join(exe_dir, f.path)
+        let old = std.path.join(exe_dir, "${f.path}.old")
+        if exists(target) {
+            remove_file(old)?
+            rename(target, old)?
+        }
+        rename(std.path.join(exe_dir, "${f.path}.new"), target)?
+    }
+    "updated Drip $VERSION -> ${c.version}; the new version starts next time"
+}
