@@ -14,7 +14,50 @@ fn verify_and_parse(src: Source, text_bytes: [u8], sig_bytes: [u8]) -> drip.core
         fail oops("the app list failed its signature check: it was changed or not signed with drip's key. Nothing was installed.")
     }
     let text = std.text.from_utf8_slice(text_bytes) catch { _ => fail oops("the app list is not text") }
-    std.json.decode<drip.core.Index>(text) catch { _ => fail oops("the app list is signed but cannot be read; update drip") }
+    let ix = std.json.decode<drip.core.Index>(text) catch { _ => fail oops("the app list is signed but cannot be read; update drip") }
+    resolve_urls(mut ix, src.index_url)
+    ix
+}
+
+/// `url` made absolute against the folder holding the app list: a list may name its files
+/// relatively ("btree.tar.gz"), so one signed list works wherever it is copied (a test
+/// catalogue inside an installer, a mirror). Absolute URLs are kept as they are.
+pub fn resolve_url(index_url: str, url: str) -> str {
+    if url.is_empty() || url.contains("://") { return url.clone() }
+    let rel = if url.starts_with("./") { url[2..url.len()].clone() } else { url.clone() }
+    let cut = std.text.rfind(index_url, "/") ?? 0
+    "${index_url[0..cut]}/$rel"
+}
+
+fn resolve_urls(mut ix: drip.core.Index, index_url: str) {
+    for i in 0..ix.apps.len() {
+        for j in 0..ix.apps[i].builds.len() { ix.apps[i].builds[j].url = resolve_url(index_url, ix.apps[i].builds[j].url) }
+        ix.apps[i].readme.url = resolve_url(index_url, ix.apps[i].readme.url)
+    }
+    for j in 0..ix.client.builds.len() { ix.client.builds[j].url = resolve_url(index_url, ix.client.builds[j].url) }
+}
+
+/// A local path as a file:// URL ("C:\\x\\y" -> "file://C:/x/y", "/x/y" -> "file:///x/y").
+pub fn file_url(path: str) -> str {
+    let p = path.replace("\\", "/")
+    if p.starts_with("/") { "file://$p" } else { "file:///$p".replace("file:///", "file://") }
+}
+
+/// Where the app list comes from, first match wins: `DRIP_INDEX_URL`; `index_url` in settings;
+/// a `test-catalogue/index.json` shipped next to the programs (test builds only; on macOS in
+/// the app's Resources folder); Drip's own catalogue. Whatever the source, the list must carry
+/// a valid signature from the key built into Drip.
+pub fn index_url(l: Layout, env: Option<str>, exe_dir: str) -> str needs { std.sys.Fs } {
+    if env is .Some(u) { if !u.is_empty() { return u.clone() } }
+    let s = load_settings(l)
+    if !s.index_url.is_empty() { return s.index_url.clone() }
+    if !exe_dir.is_empty() {
+        for dir in [std.path.join(exe_dir, "test-catalogue"), std.path.join(std.path.join(exe_dir, "../Resources"), "test-catalogue")] {
+            let ix = std.path.join(dir, "index.json")
+            if exists(ix) { return file_url(ix) }
+        }
+    }
+    DEFAULT_INDEX_URL
 }
 
 /// Downloads the index and its signature, verifies both, refuses an older index than one already

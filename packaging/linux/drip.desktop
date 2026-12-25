@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Drip
+GenericName=App store for Blood programs
+Comment=Find, install and update apps written in Blood
+Exec=@APP@/drip-store
+Icon=drip
+Terminal=false
+Categories=System;PackageManager;
+Keywords=blood;apps;store;install;

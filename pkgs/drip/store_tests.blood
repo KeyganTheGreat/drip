@@ -350,3 +350,15 @@ test "dir_of splits Windows and POSIX paths" {
     assert dir_of("/drip") == "/"
     assert dir_of("drip.exe") == ""
 }
+
+test "relative file names in the app list resolve against the list's own folder" {
+    assert resolve_url("file:///x/cat/index.json", "btree.tar.gz") == "file:///x/cat/btree.tar.gz"
+    assert resolve_url("file://C:/P/Drip/test-catalogue/index.json", "./a.md") == "file://C:/P/Drip/test-catalogue/a.md"
+    assert resolve_url("https://e.org/r/index.json", "https://cdn/x.tar.gz") == "https://cdn/x.tar.gz"
+    assert resolve_url("https://e.org/r/index.json", "") == ""
+}
+
+test "local paths become file URLs" {
+    assert file_url("C:\\Users\\K\\AppData\\Local\\Programs\\Drip\\test-catalogue\\index.json") == "file://C:/Users/K/AppData/Local/Programs/Drip/test-catalogue/index.json"
+    assert file_url("/opt/drip/test-catalogue/index.json") == "file:///opt/drip/test-catalogue/index.json"
+}

@@ -1,9 +1,15 @@
 #!/bin/bash
-# Clang wrapper for building Blood pkg/ui apps on Linux with wgpu-native installed in /usr/local.
+# Clang wrapper for building Blood pkg/ui apps on Linux.
+# - WGPU_PREFIX: folder with include/webgpu/ and lib/libwgpu_native.so (default: system /usr/local).
+# - CLANG: compiler to run (default clang; pkg/ui needs Clang 19 or newer).
 # Drops -fno-gnu-inline-asm: workaround for anomalyco/blood#229 (pkg/ui fails to build on Linux
 # as an external dependency). Remove once #229 is fixed.
 args=()
 for a in "$@"; do
   [ "$a" = "-fno-gnu-inline-asm" ] || args+=("$a")
 done
-exec clang -DUI_LINUX_HAS_WGPU=1 "${args[@]}"
+extra=()
+if [ -n "$WGPU_PREFIX" ]; then
+  extra=(-I"$WGPU_PREFIX/include" -L"$WGPU_PREFIX/lib")
+fi
+exec "${CLANG:-clang}" -DUI_LINUX_HAS_WGPU=1 "${extra[@]}" "${args[@]}"

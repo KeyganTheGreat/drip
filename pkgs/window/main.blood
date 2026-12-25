@@ -5,11 +5,11 @@ namespace drip.window
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     provide { http.Client.Host, ui.WindowHost } {
         let l = drip.default_layout() catch { drip.DripError { msg } => { std.sys.Stdio.eprintln("drip: $msg"); return 1 } }
-        let src = drip.Source { index_url: std.sys.Env.var("DRIP_INDEX_URL") ?? drip.DEFAULT_INDEX_URL, public_key: drip.PUBLIC_KEY }
         let platform = drip.core.this_platform()
+        let exe_dir = drip.dir_of(std.sys.Process.self_path() ?? "")
+        let src = drip.Source { index_url: drip.index_url(l, std.sys.Env.var("DRIP_INDEX_URL"), exe_dir), public_key: drip.PUBLIC_KEY }
         let s = init(l, src, platform)
-        let exe = std.sys.Process.self_path() ?? ""
-        s.exe_dir = drip.dir_of(exe)
+        s.exe_dir = exe_dir
         s.home_dir = std.sys.home_dir() ?? ""
         s.startup_dir = drip.startup_dir(platform)
         if !s.exe_dir.is_empty() { drip.cleanup_old(s.exe_dir, platform) }

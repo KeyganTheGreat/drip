@@ -13,6 +13,8 @@ pub struct Settings {
     pub pinned: Vec<str> = [],
     /// Whether Drip updates itself.
     pub self_update: bool = true,
+    /// Where the app list comes from; "" means Drip's own catalogue. Test builds and mirrors set it.
+    pub index_url: str = "",
 }
 
 pub fn Layout.settings_file(l: Layout) -> str { std.path.join(l.home, "settings.json") }
