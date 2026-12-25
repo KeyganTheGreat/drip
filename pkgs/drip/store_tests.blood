@@ -159,3 +159,62 @@ test "search matches words in id, summary and categories, ignoring case" {
     assert search(ix, "").len() == 2
     assert search(ix, "zzz").is_empty()
 }
+
+/// Adds a README to the published index (re-signed), optionally serving different bytes.
+fn publish_readme(root: str, serial: u64, text: str, served: str) -> Source needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let src = publish(root, serial, C1, "v1", false)?
+    let server = std.path.join(root, "server")
+    std.sys.write_text(std.path.join(server, "tool.readme.md"), served)?
+    let ix = std.json.decode<drip.core.Index>(std.sys.Fs.read_text(std.path.join(server, "index.json"))?) catch { _ => fail std.Malformed { at: 0 } }
+    let b = std.bytes.of_str(text)
+    ix.apps[0].readme = drip.core.Readme {
+        file: "tool.readme.md", url: "file://${std.path.join(server, "tool.readme.md")}",
+        sha256: std.enc.hex_32(std.crypto.sha256(b)), size: b.len(),
+    }
+    let json = std.json.encode(ix)
+    std.sys.write_text(std.path.join(server, "index.json"), json)?
+    std.sys.write_text(std.path.join(server, "index.json.sig"), drip.core.sign_hex(SEED, std.bytes.of_str(json))?)?
+    src
+}
+
+test "a README is downloaded, checked, cached and then read offline" {
+    provide { http.Client.Host } {
+        let t = std.r#test.TempDir.with_prefix("drip-readme")?
+        defer t.close_quiet()
+        let root = t.path()
+        let l = layout(root)
+        let src = publish_readme(root, 1, "# tool\nhello", "# tool\nhello")?
+        let ix = refresh(l, src)?
+        let .Some(app) = ix.find("tool") else { assert false; return }
+        assert readme(l, app)? == .Some("# tool\nhello")
+        std.sys.Fs.remove(std.path.join(root, "server/tool.readme.md"))?
+        assert readme(l, app)? == .Some("# tool\nhello")
+    }
+}
+
+test "a README that differs from the signed list is refused" {
+    provide { http.Client.Host } {
+        let t = std.r#test.TempDir.with_prefix("drip-readme-bad")?
+        defer t.close_quiet()
+        let root = t.path()
+        let l = layout(root)
+        let src = publish_readme(root, 1, "# tool\nhello", "# tool\nHELLO")?
+        let ix = refresh(l, src)?
+        let .Some(app) = ix.find("tool") else { assert false; return }
+        let got = try readme(l, app)
+        assert got.is_err()
+        assert !exists(std.path.join(l.home, "readmes"))
+    }
+}
+
+test "an app without a README has none" {
+    provide { http.Client.Host } {
+        let t = std.r#test.TempDir.with_prefix("drip-readme-none")?
+        defer t.close_quiet()
+        let root = t.path()
+        let l = layout(root)
+        let ix = refresh(l, publish(root, 1, C1, "v1", false)?)?
+        let .Some(app) = ix.find("tool") else { assert false; return }
+        assert readme(l, app)? == .None
+    }
+}

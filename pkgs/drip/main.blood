@@ -14,6 +14,7 @@ usage:
   drip refresh              download the latest app list (checks its signature)
   drip search [words]       find apps
   drip info <app>           details and safety facts for one app
+  drip readme <app>         the app's README, as published with the signed list
   drip install <app>...     install apps
   drip list                 installed apps
   drip update [<app>...]    update apps (all when none named)
@@ -86,6 +87,11 @@ fn run(a: Vec<str>) -> u8 needs { http.Client, std.sys.Fs, std.sys.Stdio, std.sy
         return 0
     }
     if c == "info" && rest.len() == 1 { cmd_info(ix, rest[0], platform)?; return 0 }
+    if c == "readme" && rest.len() == 1 {
+        let .Some(app) = ix.find(rest[0]) else { fail oops("no app named \"${rest[0]}\"") }
+        match readme(l, app)? { .Some(text) => say(text), .None => say("${app.id} has no README") }
+        return 0
+    }
     if c == "install" && !rest.is_empty() {
         for id in rest { say(install(l, ix, id, platform)?) }
         path_hint(l)
