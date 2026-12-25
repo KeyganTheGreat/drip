@@ -1,0 +1,31 @@
+# One-off check: can the automatic GITHUB_TOKEN of a workflow run search all of GitHub
+# (code search and repo search), as the discovery scout needs? Manual only.
+name: token-test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  search:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Code search with GITHUB_TOKEN
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          echo "--- code search: filename:package.blood entry"
+          out=$(gh api -X GET search/code -f q='filename:package.blood entry' -f per_page=5 2>&1)
+          echo "exit $?"
+          echo "$out" | jq -r 'if .total_count then "total_count=\(.total_count)  sample: \([.items[].repository.full_name] | join(", "))" else . end' 2>/dev/null || echo "$out" | head -c 600
+          echo "--- repo search: package.blood in:readme"
+          out=$(gh api -X GET search/repositories -f q='blood language in:readme' -f per_page=5 2>&1)
+          echo "exit $?"
+          echo "$out" | jq -r 'if .total_count then "total_count=\(.total_count)  sample: \([.items[].full_name] | join(", "))" else . end' 2>/dev/null || echo "$out" | head -c 600
+          echo "--- reading a repo you do not own (contents API)"
+          gh api repos/ishaan-jindal/btree/contents/package.blood --jq '.name + " " + (.size|tostring) + " bytes"' 2>&1 | head -3
+          echo "--- rate limits for this token"
+          gh api rate_limit --jq '.resources | {core: .core.limit, search: .search.limit, code_search: .code_search.limit}'
