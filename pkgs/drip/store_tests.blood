@@ -343,3 +343,10 @@ test "the background-job wrapper carries Drip's folders and app list" {
     assert cmd.contains("\"C:\\p\\drip.exe\" update --auto")
     assert systemd_timer().contains("OnUnitActiveSec=6h")
 }
+
+test "dir_of splits Windows and POSIX paths" {
+    assert dir_of("C:\\Users\\K\\drip-test\\drip.exe") == "C:\\Users\\K\\drip-test"
+    assert dir_of("/opt/drip/drip") == "/opt/drip"
+    assert dir_of("/drip") == "/"
+    assert dir_of("drip.exe") == ""
+}

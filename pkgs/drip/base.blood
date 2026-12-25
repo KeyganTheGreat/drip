@@ -91,3 +91,15 @@ pub fn write_new_file(path: str, bytes: [u8], mode: u32) needs { std.sys.Fs } fa
         written?
     } catch { std.sys.IoError { kind, path: p } => fail oops("cannot write ${io_msg(kind, p)}") }
 }
+
+/// The folder part of `p`, accepting both `/` and `\` (Windows paths from the OS use `\`,
+/// which std.path.parent does not split on). "" when there is none.
+pub fn dir_of(p: str) -> str {
+    let i = p.len()
+    while i > 0 {
+        let c = p.byte(i - 1)
+        if c == '/' || c == '\\' { return if i == 1 { p[0..1].clone() } else { p[0..i - 1].clone() } }
+        i -= 1
+    }
+    ""
+}

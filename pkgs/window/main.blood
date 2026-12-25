@@ -9,7 +9,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
         let platform = drip.core.this_platform()
         let s = init(l, src, platform)
         let exe = std.sys.Process.self_path() ?? ""
-        s.exe_dir = std.path.parent(exe) ?? ""
+        s.exe_dir = drip.dir_of(exe)
         s.home_dir = std.sys.home_dir() ?? ""
         s.startup_dir = drip.startup_dir(platform)
         if !s.exe_dir.is_empty() { drip.cleanup_old(s.exe_dir, platform) }
