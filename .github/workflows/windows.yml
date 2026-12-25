@@ -54,6 +54,9 @@ jobs:
       - name: Build the catalogue apps for Windows
         run: ./out/drip-cat.exe build catalogue/apps --all --out build || true
 
+      - name: Build an older btree for the PC update/rollback test
+        run: ./out/drip-cat.exe build tests/pc/apps-v1 --all --out build-v1 || true
+
       - name: Make a signed Windows test release
         env:
           DRIP_DEV_KEY: ${{ secrets.DRIP_DEV_KEY }}
@@ -80,4 +83,7 @@ jobs:
             out/*.exe
             release/
             build/*/windows-x64/result.json
+            build/*/windows-x64/*.tar.gz
+            build-v1/*/windows-x64/result.json
+            build-v1/*/windows-x64/*.tar.gz
             test.log
