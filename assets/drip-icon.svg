@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512">
+  <title>Drip</title>
+  <rect x="2" y="2" width="96" height="96" rx="22" fill="#2a0f10"/>
+  <rect x="2" y="2" width="96" height="96" rx="22" fill="none" stroke="#e2575c" stroke-width="3"/>
+  <path d="M50 12 C50 12 24 44 24 62 A26 26 0 0 0 76 62 C76 44 50 12 50 12 Z" transform="translate(12 12) scale(.76)" fill="#e2575c"/>
+  <path d="M50 46 V70 M40 61 L50 71 L60 61" stroke="#2a0f10" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
