@@ -19,7 +19,7 @@ runs:
         curl -fsSLO "$base/SHA256SUMS.txt"
         grep " $asset\$" SHA256SUMS.txt | shasum -a 256 -c -   # shasum exists on all 3 runners
         case "$asset" in
-          *.zip) unzip -q "$asset" ;;
+          *.zip) 7z x -y -bso0 "$asset" ;;   # no unzip in Git Bash on Windows runners
           *)     tar -xzf "$asset" ;;
         esac
         case "$asset" in *.zip) echo "$dir/bin" >> "$GITHUB_PATH" ;; *) echo "$dir" >> "$GITHUB_PATH" ;; esac
