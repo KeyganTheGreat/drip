@@ -1,0 +1,96 @@
+namespace drip.core
+
+// The signed index: what the build server publishes and every client downloads.
+// `index.json` is signed byte-for-byte; the detached signature is `index.json.sig` (hex).
+// `serial` only ever goes up, so a client can refuse an older index replayed at it.
+
+@derive(std.Json, Eq)
+pub struct Build {
+    pub platform: str,
+    /// "ok" or "fail".
+    pub status: str,
+    /// File name of the archive, "" when the build failed.
+    pub file: str = "",
+    pub url: str = "",
+    pub sha256: str = "",
+    pub size: u64 = 0,
+    /// Last lines of the build log when it failed.
+    pub error: str = "",
+}
+
+@derive(std.Json, Eq)
+pub struct IndexApp {
+    pub id: str,
+    pub name: str,
+    pub summary: str,
+    pub repo: str,
+    pub commit: str,
+    pub licence: str,
+    /// "terminal" or "desktop".
+    pub kind: str,
+    /// "author" or "community".
+    pub listed_by: str,
+    pub categories: Vec<str> = [],
+    pub builds: Vec<Build> = [],
+}
+
+@derive(std.Json, Eq)
+pub struct Index {
+    pub schema: u64 = 1,
+    pub serial: u64,
+    /// Blood version every app in this index was built with.
+    pub blood: str,
+    pub apps: Vec<IndexApp> = [],
+}
+
+pub fn Kind.name(k: Kind) -> str { match k { .Terminal => "terminal", .Desktop => "desktop" } }
+
+pub fn ListedBy.name(l: ListedBy) -> str { match l { .Author => "author", .Community => "community" } }
+
+pub fn IndexApp.from_entry(e: Entry, move builds: Vec<Build>) -> IndexApp {
+    IndexApp {
+        id: e.id.clone(), name: e.name.clone(), summary: e.summary.clone(), repo: e.repo.clone(),
+        commit: e.commit.clone(), licence: e.licence.clone(), kind: e.kind.name(),
+        listed_by: e.listed_by.name(), categories: e.categories.clone(), builds,
+    }
+}
+
+/// The successful build of `app` for `platform`, if there is one.
+pub fn IndexApp.build_for(app: IndexApp, platform: Platform) -> Option<Build> {
+    for b in app.builds { if b.platform == platform.name() && b.status == "ok" { return .Some(b.clone()) } }
+    .None
+}
+
+pub fn Index.find(ix: Index, id: str) -> Option<IndexApp> {
+    for a in ix.apps { if a.id == id { return .Some(a.clone()) } }
+    .None
+}
+
+/// The archive name for one app build, the same on every platform.
+pub fn archive_name(id: str, platform: Platform) -> str { "$id-${platform.name()}.tar.gz" }
+
+// ---- signatures -------------------------------------------------------------------------------
+
+pub fn public_key_hex(seed_hex: str) -> str fails { std.Malformed } {
+    let seed: [u8; 32] = [0; 32]
+    if std.enc.hex_decode(seed_hex.trim(), mut seed)? != 32 { fail std.Malformed { at: 0 } }
+    std.enc.hex_32(std.crypto.ed25519_public(seed))
+}
+
+/// Hex Ed25519 signature of `message` with the 32-byte seed given in hex.
+pub fn sign_hex(seed_hex: str, message: [u8]) -> str fails { std.Malformed } {
+    let seed: [u8; 32] = [0; 32]
+    if std.enc.hex_decode(seed_hex.trim(), mut seed)? != 32 { fail std.Malformed { at: 0 } }
+    std.enc.hex_str(std.crypto.ed25519_sign_bytes(seed, message))
+}
+
+/// True only if `sig_hex` is a valid signature of exactly `message` by `public_hex`.
+/// Malformed keys or signatures count as invalid, never as an error the caller could skip.
+pub fn verify_hex(public_hex: str, message: [u8], sig_hex: str) -> bool {
+    let key: [u8; 32] = [0; 32]
+    let n = std.enc.hex_decode(public_hex.trim(), mut key) catch { std.Malformed { .. } => return false }
+    if n != 32 { return false }
+    let sig = std.enc.hex_decode_vec(sig_hex.trim()) catch { std.Malformed { .. } => return false }
+    if sig.len() != 64 { return false }
+    std.crypto.ed25519_verify_bytes(key, message, sig) == .Valid
+}

@@ -1,0 +1,63 @@
+namespace drip.core
+
+const SEED: str = "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"
+const PUB: str = "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"
+
+fn sample_index() -> Index {
+    Index {
+        serial: 7,
+        blood: "0.0.22",
+        apps: [IndexApp {
+            id: "btree", name: "btree", summary: "trees", repo: "https://github.com/a/btree",
+            commit: "8bf2331c6d656e1deb471e04a20a88488a6618a2", licence: "MIT", kind: "terminal",
+            listed_by: "community", categories: ["files"],
+            builds: [
+                Build { platform: "linux-x64", status: "ok", file: "btree-linux-x64.tar.gz", sha256: "ab", size: 10 },
+                Build { platform: "windows-x64", status: "fail", error: "link failed" },
+            ],
+        }],
+    }
+}
+
+test "an index survives a JSON round trip" {
+    let ix = sample_index()
+    let text = std.json.encode(ix)
+    let back = std.json.decode<Index>(text)?
+    assert back == ix
+}
+
+test "build_for skips failed and missing platforms" {
+    let ix = sample_index()
+    let .Some(app) = ix.find("btree") else { assert false; return }
+    assert app.build_for(.LinuxX64).is_some()
+    assert app.build_for(.WindowsX64).is_none()
+    assert app.build_for(.MacosArm64).is_none()
+    assert ix.find("nope").is_none()
+}
+
+test "RFC 8032 key derivation and signature check" {
+    assert public_key_hex(SEED)? == PUB
+    let sig = sign_hex(SEED, b"\x72")?
+    assert sig.starts_with("92a009a9f0d4cab8")
+    assert verify_hex(PUB, b"\x72", sig)
+}
+
+test "a signed index fails verification after any change" {
+    let text = std.json.encode(sample_index())
+    let sig = sign_hex(SEED, std.bytes.of_str(text))?
+    assert verify_hex(PUB, std.bytes.of_str(text), sig)
+    let tampered = text.replace("\"serial\":7", "\"serial\":8")
+    assert tampered != text
+    assert !verify_hex(PUB, std.bytes.of_str(tampered), sig)
+}
+
+test "garbage keys and signatures are simply invalid" {
+    assert !verify_hex("zz", b"x", "00")
+    assert !verify_hex(PUB, b"x", "not hex")
+    assert !verify_hex(PUB, b"x", "00")
+    assert !verify_hex(PUB.replace("3d40", "3d41"), b"\x72", sign_hex(SEED, b"\x72")?)
+}
+
+test "archive names are the same shape on every platform" {
+    assert archive_name("btree", .WindowsX64) == "btree-windows-x64.tar.gz"
+}

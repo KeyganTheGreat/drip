@@ -1,11 +1,28 @@
 namespace drip.cat
 
 // drip-cat: maintainer tool for the drip catalogue.
-//   drip-cat check <apps-dir> [--offline]
+
+const USAGE: str = """
+usage:
+  drip-cat check  <apps-dir> [--offline]          validate entries (GitHub checks unless --offline)
+  drip-cat build  <apps-dir> <id>|--all --out DIR  build entries for this machine's platform
+  drip-cat index  <apps-dir> --out DIR --serial N --base-url URL   write DIR/index.json
+  drip-cat keygen <key-file>                       new signing key; prints the public key
+  drip-cat sign   <file> --key <key-file>          write <file>.sig
+  drip-cat verify <file> <public-key-hex>          exit 0 only if <file>.sig is valid
+"""
 
 fn usage() -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("usage: drip-cat check <apps-dir> [--offline]")
+    std.sys.Stdio.eprintln(USAGE)
     2
+}
+
+/// Value after `--name` in `args`, if present.
+pub fn flag(args: Vec<str>, name: str) -> Option<str> {
+    for i in 0..args.len() {
+        if args[i] == name && i + 1 < args.len() { return .Some(args[i + 1].clone()) }
+    }
+    .None
 }
 
 /// Checks every .toml file in `dir`. Returns the number of files with problems.
@@ -35,15 +52,90 @@ pub fn check_dir(dir: str, offline: bool, token: str) -> u64 needs { http.Client
     bad
 }
 
-pub fn main() -> u8 needs { std.sys.Host } {
-    let a = std.os.args()
-    if a.len() < 2 || a[0] != "check" { return usage() }
-    let offline = a.len() > 2 && a[2] == "--offline"
-    provide { http.Client.Host } {
-        let token = std.sys.Env.var("GITHUB_TOKEN") ?? ""
-        let bad = check_dir(a[1], offline, token) catch {
-            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("cannot read ${a[1]}"); return 2 },
+fn cmd_build(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, tar.Error } {
+    let .Some(out) = flag(a, "--out") else { return usage() }
+    let (entries, skipped) = load_entries(a[1])?
+    for s in skipped { std.sys.Stdio.write_out("skip $s (run drip-cat check)\n")? }
+    let platform = drip.core.this_platform()
+    let failures: u64 = 0
+    let built: u64 = 0
+    for e in entries {
+        if a[2] != "--all" && a[2] != e.id { continue }
+        let b = build_entry(e, platform, out)?
+        save_result(out, e.id, b)?
+        built += 1
+        if b.status == "ok" {
+            std.sys.Stdio.write_out("ok   ${e.id} ${platform.name()} ${b.size} bytes sha256 ${b.sha256}\n")?
+        } else {
+            failures += 1
+            std.sys.Stdio.write_out("FAIL ${e.id} ${platform.name()} ${b.error}\n")?
         }
-        if bad > 0 { 1 } else { 0 }
+    }
+    if built == 0 { std.sys.Stdio.eprintln("no entry named ${a[2]}"); return 2 }
+    if failures > 0 { 1 } else { 0 }
+}
+
+fn cmd_index(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
+    let .Some(out) = flag(a, "--out") else { return usage() }
+    let .Some(serial_s) = flag(a, "--serial") else { return usage() }
+    let .Some(base) = flag(a, "--base-url") else { return usage() }
+    let serial = std.num.parse_u64(serial_s) catch { std.Malformed { .. } | std.Overflow { .. } => { std.sys.Stdio.eprintln("--serial must be a whole number"); return 2 } }
+    let (ix, skipped) = make_index(a[1], out, base, serial, blood_version())?
+    for s in skipped { std.sys.Stdio.write_out("skip $s (run drip-cat check)\n")? }
+    std.sys.write_text(std.path.join(out, "index.json"), std.json.encode(ix))?
+    std.sys.Stdio.write_out("wrote ${std.path.join(out, "index.json")}: ${ix.apps.len()} apps, serial $serial\n")?
+    0
+}
+
+fn cmd_keygen(path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Random } fails { std.sys.IoError, std.os.Errno, std.Malformed } {
+    if std.sys.Fs.exists(path)? { std.sys.Stdio.eprintln("$path exists; refusing to overwrite a key"); return 2 }
+    let seed = std.enc.hex_32(std.crypto.ed25519_keygen()?)
+    std.sys.write_text(path, "$seed\n")?
+    std.sys.Stdio.write_out("${drip.core.public_key_hex(seed)?}\n")?
+    0
+}
+
+fn cmd_sign(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let .Some(key) = flag(a, "--key") else { return usage() }
+    let sig = drip.core.sign_hex(std.sys.Fs.read_text(key)?, std.sys.Fs.read(a[1])?)?
+    std.sys.write_text("${a[1]}.sig", "$sig\n")?
+    std.sys.Stdio.write_out("wrote ${a[1]}.sig\n")?
+    0
+}
+
+fn cmd_verify(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let ok = drip.core.verify_hex(a[2], std.sys.Fs.read(a[1])?, std.sys.Fs.read_text("${a[1]}.sig")?)
+    std.sys.Stdio.write_out(if ok { "valid\n" } else { "INVALID\n" })?
+    if ok { 0 } else { 1 }
+}
+
+fn dispatch(a: Vec<str>) -> u8 needs { http.Client, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Random, std.sys.Env } fails { std.sys.IoError, tar.Error, std.os.Errno, std.Malformed } {
+    if a.is_empty() { return usage() }
+    let c = a[0]
+    if c == "check" && a.len() >= 2 {
+        let token = std.sys.Env.var("GITHUB_TOKEN") ?? ""
+        return if check_dir(a[1], a.contains("--offline"), token)? > 0 { 1 } else { 0 }
+    }
+    if c == "build" && a.len() >= 3 { return cmd_build(a)? }
+    if c == "index" && a.len() >= 2 { return cmd_index(a)? }
+    if c == "keygen" && a.len() == 2 { return cmd_keygen(a[1])? }
+    if c == "sign" && a.len() >= 2 { return cmd_sign(a)? }
+    if c == "verify" && a.len() == 3 { return cmd_verify(a)? }
+    usage()
+}
+
+pub fn main() -> u8 {
+    provide { http.Client.Host } { run_main() }
+}
+
+fn run_main() -> u8 needs { http.Client, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Random, std.sys.Env } {
+    dispatch(std.os.args()) catch {
+        std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("file error: $path"); 2 },
+        tar.Error.Truncated { .. } | tar.Error.Checksum { .. } | tar.Error.BadNumber { .. } | tar.Error.NumberOverflow { .. }
+            | tar.Error.BadMagic { .. } | tar.Error.UnsupportedType { .. } | tar.Error.EntryOverrun { .. }
+            | tar.Error.EntryUnderrun { .. } => { std.sys.Stdio.eprintln("could not pack the archive"); 2 },
+        std.os.Errno { .. } => { std.sys.Stdio.eprintln("no system randomness for a key"); 2 },
+        std.Malformed { .. } => { std.sys.Stdio.eprintln("malformed key or signature file"); 2 },
+        _ => { std.sys.Stdio.eprintln("drip-cat failed"); 2 },
     }
 }

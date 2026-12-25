@@ -1,0 +1,93 @@
+namespace drip.cat
+
+// `drip-cat build`: compile one catalogue entry for this machine's platform, exactly as the
+// build server does, and pack the binary as `<id>-<platform>.tar.gz` with its SHA-256.
+//
+// Layout under <out>: <id>/<platform>/src (checkout), bin/<id>[.exe], the archive, result.json.
+
+/// Last `n` non-empty lines of a build log, joined with " | ".
+pub fn log_tail(text: str, n: u64) -> str {
+    let lines: Vec<str> = []
+    for l in text.lines() { if !l.trim().is_empty() { lines.push(l.trim().clone()) } }
+    let start = if lines.len() > n { lines.len() - n } else { 0 }
+    std.text.join(lines.slice(start, lines.len()), " | ")
+}
+
+/// Runs `program args` in `cwd`; returns (succeeded, stdout + stderr).
+fn run_in(cwd: str, program: str, move args: Vec<str>) -> (bool, str) needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(program)
+    cmd.args = args
+    cmd.cwd = cwd.clone()
+    let out = std.sys.Process.run_status(cmd)?
+    let ok = out.status == std.sys.Exit.Code { code: 0 }
+    (ok, "${out.stdout}${out.stderr}")
+}
+
+/// A tar.gz holding one executable file named `name`.
+pub fn pack_binary(name: str, bytes: [u8]) -> Vec<u8> fails { tar.Error } {
+    let out: Vec<u8> = []
+    let w = tar.Writer.new()
+    let h = tar.Header.file(name, bytes.len())
+    h.mode = 493 // 0o755
+    w.write_entry(h, bytes, mut out)?
+    w.finish(mut out)?
+    std.compress.gzip.compress(out)
+}
+
+pub fn blood_version() -> str needs { std.sys.Process } {
+    let (ok, text) = run_in("", "blood", ["--version"]) catch { std.sys.IoError { .. } => (false, "") }
+    if !ok { return "unknown" }
+    let parts = text.trim().split(" ")
+    if parts.len() > 1 { parts[1].clone() } else { "unknown" }
+}
+
+fn failed(platform: drip.core.Platform, step: str, log: str) -> drip.core.Build {
+    drip.core.Build { platform: platform.name(), status: "fail", error: "$step: ${log_tail(log, 3)}" }
+}
+
+/// Builds `e` for `platform` (the platform this program runs on) under `out`.
+pub fn build_entry(e: drip.core.Entry, platform: drip.core.Platform, out: str) -> drip.core.Build
+    needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, tar.Error } {
+    let dir = std.path.join(std.path.join(out, e.id), platform.name())
+    let src = std.path.join(dir, "src")
+    if std.sys.Fs.exists(dir)? { std.sys.Fs.remove_tree(dir)? }
+    std.sys.Fs.make_dir_all(src)?
+
+    let (ok1, l1) = run_in(src, "git", ["init", "-q"])?
+    if !ok1 { return failed(platform, "git init", l1) }
+    let (ok2, l2) = run_in(src, "git", ["fetch", "-q", "--depth", "1", e.repo.clone(), e.commit.clone()])?
+    if !ok2 { return failed(platform, "git fetch", l2) }
+    let (ok3, l3) = run_in(src, "git", ["checkout", "-q", "FETCH_HEAD"])?
+    if !ok3 { return failed(platform, "git checkout", l3) }
+
+    let pkg = if e.path.is_empty() { src.clone() } else { std.path.join(src, e.path) }
+    // Dependency repair ladder: no lock file needs nothing; a stale lock gets `blood pkg update`.
+    if std.sys.Fs.exists(std.path.join(pkg, "package.lock"))? {
+        let (okf, _) = run_in(pkg, "blood", ["pkg", "fetch"])?
+        if !okf {
+            let (oku, lu) = run_in(pkg, "blood", ["pkg", "update"])?
+            if !oku { return failed(platform, "blood pkg update", lu) }
+        }
+    }
+
+    let exe = if platform == .WindowsX64 { "${e.id}.exe" } else { e.id.clone() }
+    let bin = std.path.join(std.path.join(dir, "bin"), exe)
+    let args: Vec<str> = ["build"]
+    if !e.entry.is_empty() { args.push(e.entry.clone()) }
+    for a in ["--release", "-o", bin.clone()] { args.push(a.clone()) }
+    let (okb, lb) = run_in(pkg, "blood", move args)?
+    if !okb || !std.sys.Fs.exists(bin)? { return failed(platform, "blood build", lb) }
+
+    let archive = pack_binary(exe, std.sys.Fs.read(bin)?)?
+    let file = drip.core.archive_name(e.id, platform)
+    let sha = std.enc.hex_32(std.crypto.sha256(archive))
+    let size = archive.len()
+    std.sys.Fs.write(std.path.join(dir, file), archive)?
+    drip.core.Build { platform: platform.name(), status: "ok", file, sha256: sha, size }
+}
+
+/// Writes `result.json` for one build next to its archive.
+pub fn save_result(out: str, id: str, b: drip.core.Build) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = std.path.join(std.path.join(std.path.join(out, id), b.platform), "result.json")
+    std.sys.write_text(path, std.json.encode(b))?
+}

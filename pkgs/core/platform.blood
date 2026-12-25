@@ -1,0 +1,11 @@
+namespace drip.core
+
+/// The platform this program was built for. Blood supports x86-64 on Linux and Windows and
+/// arm64 on macOS, which matches drip's three platforms one to one.
+pub fn this_platform() -> Platform {
+    match std.os.target() {
+        .MacOs => .MacosArm64,
+        .Windows => .WindowsX64,
+        _ => .LinuxX64,
+    }
+}

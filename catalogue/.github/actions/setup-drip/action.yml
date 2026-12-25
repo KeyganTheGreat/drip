@@ -1,0 +1,45 @@
+# Installs Blood (checked against its SHA256SUMS) and builds drip-cat, on any of the 3 runners.
+name: setup-drip
+description: Install Blood and drip-cat
+runs:
+  using: composite
+  steps:
+    - name: Install Blood
+      shell: bash
+      run: |
+        set -euo pipefail
+        case "$RUNNER_OS" in
+          Linux)   asset="blood-$BLOOD_VERSION-linux-x86_64.tar.gz" ;;
+          macOS)   asset="blood-$BLOOD_VERSION-macos-arm64.tar.gz" ;;
+          Windows) asset="blood-$BLOOD_VERSION-windows-x86_64.zip" ;;
+        esac
+        dir="$RUNNER_TEMP/blood"; mkdir -p "$dir"; cd "$dir"
+        base="https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION"
+        curl -fsSLO "$base/$asset"
+        curl -fsSLO "$base/SHA256SUMS.txt"
+        grep " $asset\$" SHA256SUMS.txt | shasum -a 256 -c -   # shasum exists on all 3 runners
+        case "$asset" in
+          *.zip) unzip -q "$asset" ;;
+          *)     tar -xzf "$asset" ;;
+        esac
+        echo "$dir" >> "$GITHUB_PATH"
+    - name: Workaround for anomalyco/blood#229 (Linux only)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        # pkg/ui apps fail to build as outside dependencies on Linux; drop the offending flag.
+        cat > "$RUNNER_TEMP/blood-cc" <<'EOF'
+        #!/bin/bash
+        args=(); for a in "$@"; do [ "$a" = "-fno-gnu-inline-asm" ] || args+=("$a"); done
+        exec clang "${args[@]}"
+        EOF
+        chmod +x "$RUNNER_TEMP/blood-cc"
+        echo "BLOOD_CC=$RUNNER_TEMP/blood-cc" >> "$GITHUB_ENV"
+    - name: Build drip-cat
+      shell: bash
+      run: |
+        set -euo pipefail
+        git clone -q --depth 1 --branch "$DRIP_REF" https://github.com/KeyganTheGreat/drip "$RUNNER_TEMP/drip"
+        cd "$RUNNER_TEMP/drip"
+        blood build drip.cat.main --release -o "$RUNNER_TEMP/bin/drip-cat"
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"

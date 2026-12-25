@@ -1,0 +1,71 @@
+namespace drip.cat
+
+const APP: str = r#"
+id = "btree"
+name = "btree"
+summary = "trees"
+repo = "https://github.com/ishaan-jindal/btree"
+commit = "8bf2331c6d656e1deb471e04a20a88488a6618a2"
+kind = "terminal"
+platforms = ["linux-x64", "windows-x64"]
+licence = "MIT"
+listed_by = "community"
+"#
+
+test "log_tail keeps the last non-empty lines" {
+    assert log_tail("a\n\nb\nc\n  \nd\n", 2) == "c | d"
+    assert log_tail("only\n", 3) == "only"
+    assert log_tail("", 3) == ""
+}
+
+test "flag finds values and ignores a trailing flag" {
+    let a: Vec<str> = ["build", "apps", "--out", "o", "--serial"]
+    assert flag(a, "--out") == .Some("o")
+    assert flag(a, "--serial") == .None
+    assert flag(a, "--key") == .None
+}
+
+test "a packed binary unpacks to one executable entry with the same bytes" {
+    let gz = pack_binary("tool", b"\x7fELF-not-really")?
+    let raw = std.compress.gzip.decompress(gz, 1024 * 1024)?
+    let r = tar.Reader.new()
+    r.push(raw)
+    r.finish()
+    let names: Vec<str> = []
+    let data: Vec<u8> = []
+    loop {
+        match r.next()? {
+            .Entry { header } => { names.push(header.path.clone()); assert header.mode == 493 },
+            .Data { at, len } => { for b in r.buffer()[at..at + len] { data.push(b) } },
+            .End => break,
+            .NeedMore => break,
+            _ => {},
+        }
+    }
+    assert names == ["tool"]
+    assert data == std.bytes.of_str("\x7fELF-not-really")
+}
+
+test "the index joins entries with their build results" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("apps")?
+        std.sys.write_text("apps/btree.toml", APP)?
+        std.sys.write_text("apps/broken.toml", "id = ")?
+        std.sys.Fs.make_dir_all("out/btree/linux-x64")?
+        std.sys.Fs.make_dir_all("out/btree/windows-x64")?
+        let ok = drip.core.Build { platform: "linux-x64", status: "ok", file: "btree-linux-x64.tar.gz", sha256: "aa", size: 3 }
+        let bad = drip.core.Build { platform: "windows-x64", status: "fail", error: "blood build: boom" }
+        std.sys.write_text("out/btree/linux-x64/result.json", std.json.encode(ok))?
+        std.sys.write_text("out/btree/windows-x64/result.json", std.json.encode(bad))?
+
+        let (ix, skipped) = make_index("apps", "out", "https://dl.example/r1", 3, "0.0.22")?
+        assert skipped == ["broken.toml"]
+        assert ix.serial == 3 && ix.blood == "0.0.22"
+        assert ix.apps.len() == 1
+        let app = ix.apps[0]
+        assert app.builds.len() == 2
+        assert app.builds[0].url == "https://dl.example/r1/btree-linux-x64.tar.gz"
+        assert app.builds[1].url == ""
+        assert app.build_for(.LinuxX64).is_some() && app.build_for(.WindowsX64).is_none()
+    }
+}

@@ -1,0 +1,44 @@
+namespace drip.cat
+
+// `drip-cat index`: gather every entry and its build results into one Index.
+
+/// Reads and validates every entry in `apps_dir`, sorted by id. Invalid files are skipped and
+/// reported in the second list; `drip-cat check` is the place to fix them.
+pub fn load_entries(apps_dir: str) -> (Vec<drip.core.Entry>, Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<str> = []
+    for d in std.sys.Fs.list(apps_dir)? { if d.name.ends_with(".toml") { names.push(d.name.clone()) } }
+    names.sort()
+    let entries: Vec<drip.core.Entry> = []
+    let skipped: Vec<str> = []
+    for name in names {
+        let text = std.sys.Fs.read_text(std.path.join(apps_dir, name)) catch {
+            std.sys.IoError { .. } | std.Malformed { .. } => { skipped.push(name.clone()); continue },
+        }
+        let (entry, problems) = check_local(name, text)
+        if problems.is_empty() && entry is .Some(e) { entries.push(e) } else { skipped.push(name.clone()) }
+    }
+    (entries, skipped)
+}
+
+/// The build results found under `out` for `id`, in platform order. `base_url` + file name
+/// becomes each build's download URL.
+pub fn load_builds(out: str, id: str, base_url: str) -> Vec<drip.core.Build> needs { std.sys.Fs } {
+    let builds: Vec<drip.core.Build> = []
+    for p in [drip.core.Platform.LinuxX64, drip.core.Platform.WindowsX64, drip.core.Platform.MacosArm64] {
+        let path = std.path.join(std.path.join(std.path.join(out, id), p.name()), "result.json")
+        if !(std.sys.Fs.exists(path) ?? false) { continue }
+        let text = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } | std.Malformed { .. } => continue }
+        let b = std.json.decode<drip.core.Build>(text) catch { std.json.Bad { .. } => continue }
+        if b.status == "ok" { b.url = "$base_url/${b.file}" }
+        builds.push(b)
+    }
+    builds
+}
+
+pub fn make_index(apps_dir: str, out: str, base_url: str, serial: u64, blood: str) -> (drip.core.Index, Vec<str>)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let (entries, skipped) = load_entries(apps_dir)?
+    let ix = drip.core.Index { serial, blood: blood.clone() }
+    for e in entries { ix.apps.push(drip.core.IndexApp.from_entry(e, load_builds(out, e.id, base_url))) }
+    (ix, skipped)
+}

@@ -1,0 +1,91 @@
+# Builds every catalogue app on Linux, Windows and macOS, then publishes a signed index.
+# Lives in the drip-catalogue repo. UNTESTED until the repo is on GitHub (Phase 6).
+#
+# Secrets: DRIP_SIGNING_KEY = the 64-hex-character Ed25519 seed (never committed).
+# The matching public key is compiled into the drip client.
+name: build
+
+on:
+  push:
+    branches: [main]
+    paths: ["apps/**", ".github/workflows/build.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write       # create the release
+  id-token: write       # provenance attestations
+  attestations: write
+
+env:
+  BLOOD_VERSION: "0.0.22"
+  DRIP_REF: "main"      # pin to a drip release tag once one exists
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-drip
+      - name: Check every entry
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: drip-cat check apps
+
+  build:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-drip
+      - name: Build all apps for this platform
+        # A failed app is recorded in its result.json and listed as failed in the index;
+        # it does not fail the job.
+        run: drip-cat build apps --all --out out || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: builds-${{ matrix.os }}
+          path: |
+            out/*/*/result.json
+            out/*/*/*.tar.gz
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-drip
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Write and sign the index
+        env:
+          DRIP_SIGNING_KEY: ${{ secrets.DRIP_SIGNING_KEY }}
+          TAG: index-${{ github.run_number }}
+        run: |
+          base="https://github.com/${{ github.repository }}/releases/download/$TAG"
+          drip-cat index apps --out out --serial ${{ github.run_number }} --base-url "$base"
+          umask 077
+          printf '%s\n' "$DRIP_SIGNING_KEY" > "$RUNNER_TEMP/key"
+          drip-cat sign out/index.json --key "$RUNNER_TEMP/key"
+          rm -f "$RUNNER_TEMP/key"
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            out/*/*/*.tar.gz
+            out/index.json
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: index-${{ github.run_number }}
+        run: |
+          gh release create "$TAG" --title "Index ${{ github.run_number }}" \
+            --notes "Built with Blood $BLOOD_VERSION from commit ${{ github.sha }}." \
+            out/index.json out/index.json.sig out/*/*/*.tar.gz
