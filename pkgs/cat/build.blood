@@ -45,6 +45,15 @@ fn failed(platform: drip.core.Platform, step: str, log: str) -> drip.core.Build 
     drip.core.Build { platform: platform.name(), status: "fail", error: "$step: ${log_tail(log, 3)}" }
 }
 
+/// Path from the package folder (src/<path>) to bin/<exe>, using `/` (Blood accepts it everywhere).
+pub fn path_from_package(path: str, exe: str) -> str {
+    let up = "../"
+    if !path.is_empty() {
+        for part in path.split("/") { if !part.is_empty() && part != "." { up.push("../") } }
+    }
+    "${up}bin/$exe"
+}
+
 /// Builds `e` for `platform` (the platform this program runs on) under `out`.
 pub fn build_entry(e: drip.core.Entry, platform: drip.core.Platform, out: str) -> drip.core.Build
     needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, tar.Error } {
@@ -74,7 +83,9 @@ pub fn build_entry(e: drip.core.Entry, platform: drip.core.Platform, out: str) -
     let bin = std.path.join(std.path.join(dir, "bin"), exe)
     let args: Vec<str> = ["build"]
     if !e.entry.is_empty() { args.push(e.entry.clone()) }
-    for a in ["--release", "-o", bin.clone()] { args.push(a.clone()) }
+    // `blood build` runs inside the package folder, so give it the output path relative to there;
+    // a relative `--out` would otherwise land inside the checkout.
+    for a in ["--release", "-o", path_from_package(e.path, exe)] { args.push(a.clone()) }
     let (okb, lb) = run_in(pkg, "blood", move args)?
     if !okb || !std.sys.Fs.exists(bin)? { return failed(platform, "blood build", lb) }
 

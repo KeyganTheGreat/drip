@@ -12,6 +12,12 @@ licence = "MIT"
 listed_by = "community"
 "#
 
+test "the output path is relative to the package folder" {
+    assert path_from_package("", "btree") == "../bin/btree"
+    assert path_from_package("cli", "mrkdwn.exe") == "../../bin/mrkdwn.exe"
+    assert path_from_package("apps/bdu", "bdu") == "../../../bin/bdu"
+}
+
 test "log_tail keeps the last non-empty lines" {
     assert log_tail("a\n\nb\nc\n  \nd\n", 2) == "c | d"
     assert log_tail("only\n", 3) == "only"
