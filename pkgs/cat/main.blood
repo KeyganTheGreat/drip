@@ -1,0 +1,49 @@
+namespace drip.cat
+
+// drip-cat: maintainer tool for the drip catalogue.
+//   drip-cat check <apps-dir> [--offline]
+
+fn usage() -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("usage: drip-cat check <apps-dir> [--offline]")
+    2
+}
+
+/// Checks every .toml file in `dir`. Returns the number of files with problems.
+pub fn check_dir(dir: str, offline: bool, token: str) -> u64 needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let names: Vec<str> = []
+    for d in std.sys.Fs.list(dir)? { if d.name.ends_with(".toml") { names.push(d.name.clone()) } }
+    names.sort()
+    let bad: u64 = 0
+    for name in names {
+        let text = std.sys.Fs.read_text(std.path.join(dir, name)) catch {
+            std.sys.IoError { .. } => { std.sys.Stdio.write_out("FAIL $name\n  file: cannot read\n")?; bad += 1; continue },
+            std.Malformed { .. } => { std.sys.Stdio.write_out("FAIL $name\n  file: not UTF-8\n")?; bad += 1; continue },
+        }
+        let (entry, problems) = check_local(name, text)
+        if !offline && problems.is_empty() {
+            if entry is .Some(e) { for p in check_remote(e, token) { problems.push(p.clone()) } }
+        }
+        if problems.is_empty() {
+            std.sys.Stdio.write_out("ok   $name\n")?
+        } else {
+            bad += 1
+            std.sys.Stdio.write_out("FAIL $name\n")?
+            for p in problems { std.sys.Stdio.write_out("  $p\n")? }
+        }
+    }
+    std.sys.Stdio.write_out("${names.len()} checked, $bad with problems\n")?
+    bad
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let a = std.os.args()
+    if a.len() < 2 || a[0] != "check" { return usage() }
+    let offline = a.len() > 2 && a[2] == "--offline"
+    provide { http.Client.Host } {
+        let token = std.sys.Env.var("GITHUB_TOKEN") ?? ""
+        let bad = check_dir(a[1], offline, token) catch {
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("cannot read ${a[1]}"); return 2 },
+        }
+        if bad > 0 { 1 } else { 0 }
+    }
+}

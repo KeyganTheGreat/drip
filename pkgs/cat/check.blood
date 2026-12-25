@@ -1,0 +1,65 @@
+namespace drip.cat
+
+// `drip-cat check <apps-dir>`: validates every catalogue entry. Local rules come from
+// drip.core.parse_entry; remote rules ask the GitHub API whether the repo is public, the commit
+// exists and the declared licence matches the repo's.
+
+/// Problems for one file: local rules plus "the id must match the file name".
+pub fn check_local(file_name: str, text: str) -> (Option<drip.core.Entry>, Vec<str>) {
+    let r = drip.core.parse_entry(text)
+    let problems = r.problems
+    if !file_name.ends_with(".toml") { problems.push("file: catalogue files end in .toml") }
+    if r.entry is .Some(e) {
+        if "${e.id}.toml" != file_name { problems.push("id: \"${e.id}\" must match the file name \"$file_name\"") }
+    }
+    (r.entry, problems)
+}
+
+fn api_get(path: str, token: str) -> http.ClientResponse needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let req = http.ClientRequest.get("https://api.github.com$path")
+        .with_header("Accept", "application/vnd.github+json")?
+        .with_header("User-Agent", "drip-cat")?
+    let req2 = if token.is_empty() { req } else { req.with_header("Authorization", "Bearer $token")? }
+    http.Client.execute(req2)?
+}
+
+/// The SPDX id GitHub detected for a repo, "" when it found none. `body` is GET /repos/{slug}.
+pub fn detected_licence(body: [u8]) -> str fails { std.json.Bad } {
+    let lic = std.json.Cursor.new(body).opt_field("license")?
+    if lic is .Some(l) { l.opt_str("spdx_id")? ?? "" } else { "" }
+}
+
+pub fn is_private(body: [u8]) -> bool fails { std.json.Bad } {
+    std.json.Cursor.new(body).opt_bool("private")? == .Some(true)
+}
+
+fn remote_problems(e: drip.core.Entry, token: str) -> Vec<str> needs { http.Client }
+    fails { http.ClientError, http.InvalidHeader, std.json.Bad } {
+    let problems: Vec<str> = []
+    let slug = e.repo_slug()
+    let repo = api_get("/repos/$slug", token)?
+    if repo.status == 404 { problems.push("repo: $slug not found or not public"); return problems }
+    if repo.status != 200 { problems.push("repo: GitHub answered ${repo.status} for $slug"); return problems }
+    if is_private(repo.body)? { problems.push("repo: $slug is private") }
+    let spdx = detected_licence(repo.body)?
+    if spdx.is_empty() || spdx == "NOASSERTION" {
+        problems.push("licence: GitHub cannot detect a licence in $slug; check it by hand")
+    } else if spdx != e.licence {
+        problems.push("licence: entry says ${e.licence} but GitHub detects $spdx")
+    }
+    let commit = api_get("/repos/$slug/commits/${e.commit}", token)?
+    if commit.status != 200 { problems.push("commit: ${e.commit} not found in $slug") }
+    problems
+}
+
+/// Problems found by asking GitHub about the entry's repo and commit.
+/// `token` is an optional GitHub token (raises the API rate limit); "" for none.
+pub fn check_remote(e: drip.core.Entry, token: str) -> Vec<str> needs { http.Client } {
+    remote_problems(e, token) catch {
+        http.ClientError.Request { url, .. } => ["network: could not reach $url"],
+        http.ClientError.Response { url, status, .. } => ["network: $url answered $status"],
+        std.json.Bad { .. } => ["repo: GitHub's answer for ${e.repo_slug()} could not be read"],
+        http.InvalidHeader.EmptyName | http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. }
+            | http.InvalidHeader.EmptyBearerToken => ["token: GITHUB_TOKEN contains characters a header cannot carry"],
+    }
+}

@@ -1,0 +1,63 @@
+namespace drip.cat
+
+const ENTRY: str = r#"
+id = "batatui"
+name = "batatui"
+summary = "Battery and power stats in the terminal"
+repo = "https://github.com/orhun/batatui"
+commit = "148b86ce2f21cf4f38402358762f7bb8d625d682"
+kind = "terminal"
+platforms = ["linux-x64"]
+licence = "MIT"
+listed_by = "community"
+"#
+
+const SHA: str = "148b86ce2f21cf4f38402358762f7bb8d625d682"
+
+fn entry() -> drip.core.Entry {
+    drip.core.parse_entry(ENTRY).entry ?? drip.core.Entry {
+        id: "", name: "", summary: "", repo: "", commit: "", kind: .Terminal, platforms: [], licence: "", listed_by: .Community,
+    }
+}
+
+test "the id must match the file name" {
+    let (_, ok) = check_local("batatui.toml", ENTRY)
+    assert ok == []
+    let (_, bad) = check_local("other.toml", ENTRY)
+    assert bad.len() == 1 && bad[0].starts_with("id:")
+}
+
+test "a public repo with the right licence and commit passes" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/repos/orhun/batatui", 200, r#"{"private": false, "license": {"spdx_id": "MIT"}}"#)
+        http.ClientStubCtrl.on_get("/repos/orhun/batatui/commits/$SHA", 200, "{}")
+        assert check_remote(entry(), "") == []
+    }
+}
+
+test "a licence mismatch and a missing commit are reported" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/repos/orhun/batatui", 200, r#"{"private": false, "license": {"spdx_id": "GPL-3.0-only"}}"#)
+        http.ClientStubCtrl.on_get("/repos/orhun/batatui/commits/$SHA", 422, "{}")
+        let p = check_remote(entry(), "")
+        assert p.len() == 2
+        assert p[0].starts_with("licence:") && p[1].starts_with("commit:")
+    }
+}
+
+test "a missing repo stops the remote check" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/repos/orhun/batatui", 404, "{}")
+        let p = check_remote(entry(), "")
+        assert p.len() == 1 && p[0].starts_with("repo:")
+    }
+}
+
+test "no detectable licence asks for a manual check" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/repos/orhun/batatui", 200, r#"{"private": false, "license": null}"#)
+        http.ClientStubCtrl.on_get("/repos/orhun/batatui/commits/$SHA", 200, "{}")
+        let p = check_remote(entry(), "")
+        assert p.len() == 1 && p[0].contains("by hand")
+    }
+}

@@ -1,0 +1,9 @@
+Package {
+    name: "drip.cat"
+    version: "0.1.0"
+    entry: "drip.cat.main"
+    deps: [
+        Dep { name: "drip.core" },
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+    ]
+}
