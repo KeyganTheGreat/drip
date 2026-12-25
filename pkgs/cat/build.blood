@@ -66,7 +66,9 @@ pub fn build_entry(e: drip.core.Entry, platform: drip.core.Platform, out: str) -
     if !ok1 { return failed(platform, "git init", l1) }
     let (ok2, l2) = run_in(src, "git", ["fetch", "-q", "--depth", "1", e.repo.clone(), e.commit.clone()])?
     if !ok2 { return failed(platform, "git fetch", l2) }
-    let (ok3, l3) = run_in(src, "git", ["checkout", "-q", "FETCH_HEAD"])?
+    // No line-ending conversion: Windows runners default to CRLF, which would change READMEs
+    // and sources compared with the Linux build.
+    let (ok3, l3) = run_in(src, "git", ["-c", "core.autocrlf=false", "checkout", "-q", "FETCH_HEAD"])?
     if !ok3 { return failed(platform, "git checkout", l3) }
 
     let pkg = if e.path.is_empty() { src.clone() } else { std.path.join(src, e.path) }
