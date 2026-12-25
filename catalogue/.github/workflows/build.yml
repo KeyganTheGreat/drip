@@ -71,7 +71,7 @@ jobs:
           TAG: index-${{ github.run_number }}
         run: |
           base="https://github.com/${{ github.repository }}/releases/download/$TAG"
-          drip-cat index apps --out out --serial ${{ github.run_number }} --base-url "$base"
+          drip-cat index apps --out out --serial "$(date +%s)" --base-url "$base"
           umask 077
           printf '%s\n' "$DRIP_SIGNING_KEY" > "$RUNNER_TEMP/key"
           drip-cat sign out/index.json --key "$RUNNER_TEMP/key"

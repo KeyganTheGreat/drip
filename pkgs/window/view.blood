@@ -257,7 +257,7 @@ fn app_page(s: State, st: Sty, id: str, mut v: ui.View<Msg>) {
                 fact(st, "kind", "Kind", if a.kind == "terminal" { "Terminal program (runs in a terminal)" } else { "Desktop app" }, false, mut v)
                 if s.is_installed(a.id) {
                     let pinned = s.settings.is_pinned(a.id)
-                    v.button_styled("pin", if pinned { "Kept at this version (click to follow updates)" } else { "Follows updates (click to keep this version)" }, st.btn, .TogglePin { id: a.id.clone() })
+                    v.button_styled("pin", if pinned { "Follow updates again" } else { "Keep this version" }, st.btn, .TogglePin { id: a.id.clone() })
                 }
                 v.col("warn", ui.Box { style: st.card }) { mut v =>
                     v.text_box("t", "Native program: it runs with your user's permissions. Drip checks that it is the exact build listed above, but cannot sandbox what it does.", .Fill, .Hug, st.small)

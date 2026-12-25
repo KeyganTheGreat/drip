@@ -1,0 +1,102 @@
+<p align="center">
+  <img src="assets/drip-icon-128.png" width="96" alt="Drip logo: a red drop with a download arrow">
+</p>
+
+<h1 align="center">Drip</h1>
+
+<p align="center">
+  An app store for programs written in <a href="https://github.com/anomalyco/blood">Blood</a>.<br>
+  Find an app, read its README, install it with one click. No compiler needed.
+</p>
+
+<p align="center">
+  <a href="https://github.com/KeyganTheGreat/drip/releases/latest">Download</a> ·
+  <a href="docs/how-it-works.md">How it works</a> ·
+  <a href="CONTRIBUTING.md">Add your app</a> ·
+  <a href="SECURITY.md">Security</a>
+</p>
+
+![Drip showing an app page: the README on the left, source, exact version, licence and a safety note on the right](docs/images/app.png)
+
+## What it does
+
+- **Browse and search** every app in the catalogue, with each app's README on its page.
+- **Install, update, undo an update, remove**, from the window or the `drip` command.
+- **Prebuilt for your system.** A build server compiles each app from an exact commit for Linux, macOS and Windows, so you never need the Blood toolchain (about 240 MB) or a C compiler.
+- **Checked before anything runs.** The app list is signed; every download is checked against it. A changed file, an older list played back, or an unsigned list is refused and nothing is installed.
+- **Automatic updates**, on by default, with a one-click Undo. Updates that change an app's licence or who listed it wait for you.
+- **Updates itself** the same way.
+
+| Home | Settings | Light theme |
+|---|---|---|
+| ![Home page: updates, installed apps, apps in the catalogue](docs/images/home.png) | ![Settings: update mode, colour schemes, Drip self-update](docs/images/settings.png) | ![The Clinic light theme with an "Updated automatically" line and Undo](docs/images/light-auto.png) |
+
+## Download
+
+Get the latest version from [Releases](https://github.com/KeyganTheGreat/drip/releases/latest).
+
+| System | File | Install |
+|---|---|---|
+| Windows 10/11, x64 | `DripSetup-<version>.exe` | Run it. Installs for your user only, no admin rights. |
+| Windows, portable | `Drip-<version>-windows-x64-portable.zip` | Unzip anywhere, run `drip-store.exe`. |
+| macOS 13+, Apple silicon | `Drip-<version>-macos-arm64.zip` | Unzip, move `Drip.app` to Applications. First start: right-click, **Open**. |
+| Linux x64 | `drip-<version>-linux-x64.tar.gz` | Unpack, run `./install.sh`. |
+
+**Windows SmartScreen** may say "Windows protected your PC" because the installer is not code-signed yet. Click **More info**, then **Run anyway**. You can check the file against `SHA256SUMS.txt` on the release page first.
+
+**macOS** says the app "cannot be opened because the developer cannot be verified" because it is not notarized. Right-click `Drip.app`, choose **Open**, then **Open** again; macOS remembers the choice.
+
+**Linux** needs a Vulkan driver (Mesa is enough) and the usual desktop libraries: Wayland or X11, xkbcommon, FreeType, HarfBuzz and Fontconfig. They are installed on any normal desktop. Built on Ubuntu 22.04 (glibc 2.35).
+
+## Using the `drip` command
+
+The installers also add the `drip` command (on Windows, tick "add to PATH" in the installer).
+
+```text
+drip search [words]        find apps
+drip info <app>            source, exact version, licence, safety facts
+drip readme <app>          the app's README
+drip install <app>...      install apps
+drip list                  installed apps
+drip update [<app>...]     update apps (all when none named)
+drip rollback <app>        back to the version before the last update
+drip remove <app>...       uninstall apps
+drip auto on|off|status    automatic updates in the background
+drip self-update           update Drip itself
+```
+
+Apps go to `%LOCALAPPDATA%\drip` on Windows, `~/Library/Application Support/drip` on macOS and `~/.local/share/drip` on Linux. Each gets a launcher in Drip's `bin` folder, so you run it by name.
+
+## Is it safe?
+
+Drip makes sure you get **exactly the build the catalogue lists**: the right commit, built by the build server, unchanged on the way. It does **not** sandbox apps. Blood programs are native programs and run with your user's permissions, like anything else you install. Each app page shows the source, the exact commit, the licence and whether the app's own author listed it. Read [SECURITY.md](SECURITY.md) for the details and how to report a problem.
+
+## Add your app
+
+The catalogue is a folder of small TOML files, one per app. Open a pull request with yours; the build server builds it for every platform once it is merged. See [CONTRIBUTING.md](CONTRIBUTING.md). Apps must use a permissive open-source licence (MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unlicense or 0BSD).
+
+## Building Drip from source
+
+You need [Blood](https://github.com/anomalyco/blood) 0.0.22 and Clang (16 or newer; the window needs Clang 19 and wgpu-native v29 on Linux, see [docs/building.md](docs/building.md)).
+
+```sh
+blood pkg fetch
+blood test
+blood build drip.main --release -o out/drip                 # the command
+blood build drip.window.main --release -o out/drip-store    # the window
+blood build drip.cat.main --release -o out/drip-cat         # the catalogue builder
+```
+
+The repository holds three packages: `pkgs/core` (app list format and signatures), `pkgs/drip` (the client) with `pkgs/window` (the store window), and `pkgs/cat` (`drip-cat`, which checks entries, builds apps and signs the app list).
+
+## Status
+
+Drip is new and so is Blood (first release December 2026). Expect rough edges. Known gaps:
+
+- The window has no app icons yet, and emoji in READMEs may show as boxes on Linux.
+- macOS: Drip does not update itself yet (that would break the app's signature); download new versions from Releases.
+- Windows and macOS builds are not code-signed or notarized.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). Apps in the catalogue keep their own licences.

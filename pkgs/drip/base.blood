@@ -43,10 +43,11 @@ fn io_msg(kind: std.sys.IoKind, path: str) -> str {
         .NotDir => "not a folder",
         .IsDir => "is a folder",
         .Invalid => "invalid path",
-        .Other { code } => "system error $code",
+        // ENOSPC (Linux, macOS) / ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL (Windows)
+        .Other { code } => if code == 28 || code == 112 || code == 39 { "the disk is full" } else { "system error $code" },
         _ => "failed",
     }
-    "$path: $why"
+    if path.is_empty() { why } else { "$path: $why" }
 }
 
 pub fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { DripError } {
@@ -89,7 +90,7 @@ pub fn write_new_file(path: str, bytes: [u8], mode: u32) needs { std.sys.Fs } fa
         let written = try std.sys.Fs.write_all(fd, bytes)
         std.sys.Fs.close(move fd)?
         written?
-    } catch { std.sys.IoError { kind, path: p } => fail oops("cannot write ${io_msg(kind, p)}") }
+    } catch { std.sys.IoError { kind, .. } => fail oops("cannot write ${io_msg(kind, path)}") }
 }
 
 /// The folder part of `p`, accepting both `/` and `\` (Windows paths from the OS use `\`,

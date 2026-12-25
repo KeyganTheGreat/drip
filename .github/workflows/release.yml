@@ -180,7 +180,7 @@ jobs:
           cp builds/build-linux-x64/client/*.tar.gz builds/build-windows-x64/client/*.tar.gz client/ 2>/dev/null || true
           cp client/*.tar.gz "$cat"/ 2>/dev/null || true
           version=$(grep -oE 'VERSION: str = "[^"]+"' pkgs/drip/selfupdate.blood | cut -d'"' -f2)
-          ./builds/build-linux-x64/out/drip-cat index catalogue/apps --out merged --serial "${{ github.run_number }}" \
+          ./builds/build-linux-x64/out/drip-cat index catalogue/apps --out merged --serial "$(date +%s)" \
             --base-url . --client-dir client --client-version "$version"
           cp merged/index.json "$cat"/
           umask 077; printf '%s\n' "$DRIP_DEV_KEY" > "$RUNNER_TEMP/key"

@@ -130,6 +130,14 @@ fn link_launcher(l: Layout, id: str, exe_path: str, platform: drip.core.Platform
     }
 }
 
+fn stage_files(tmp: str, files: Vec<Unpacked>) needs { std.sys.Fs } fails { DripError } {
+    for f in files {
+        let dest = std.path.join(tmp, f.path)
+        make_dirs(std.path.parent(dest) ?? tmp)?
+        write_new_file(dest, f.bytes, if f.executable { 493 } else { 420 })?
+    }
+}
+
 /// Downloads, checks and unpacks one build into apps/<id>/<commit12>. Returns the folder,
 /// relative to home.
 fn place_build(l: Layout, app: drip.core.IndexApp, b: drip.core.Build, platform: drip.core.Platform) -> str
@@ -148,10 +156,11 @@ fn place_build(l: Layout, app: drip.core.IndexApp, b: drip.core.Build, platform:
     let tmp = std.path.join(l.tmp_dir(), "${app.id}-${short(app.commit)}")
     remove_tree(tmp)?
     make_dirs(tmp)?
-    for f in files {
-        let dest = std.path.join(tmp, f.path)
-        make_dirs(std.path.parent(dest) ?? tmp)?
-        write_new_file(dest, f.bytes, if f.executable { 493 } else { 420 })?
+    let staged = try stage_files(tmp, files)
+    if staged is .Err(e) {
+        // Leave nothing behind (a full disk is the usual cause); the error is what matters.
+        let _ = try remove_tree(tmp)
+        fail e
     }
     let final = std.path.join(l.home, rel)
     remove_tree(final)?

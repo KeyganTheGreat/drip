@@ -52,6 +52,9 @@ test "bad values are reported per field" {
     assert has_problem(GOOD.replace("https://github.com/orhun/batatui", "https://gitlab.com/orhun/batatui"), "repo")
     assert has_problem(GOOD.replace("https://github.com/orhun/batatui", "https://github.com/orhun"), "repo")
     assert has_problem(GOOD.replace("\"MIT\"", "\"Proprietary\""), "licence")
+    // Copyleft licences are not listed (permissive only).
+    assert has_problem(GOOD.replace("\"MIT\"", "\"GPL-3.0-only\""), "licence")
+    assert has_problem(GOOD.replace("\"MIT\"", "\"MPL-2.0\""), "licence")
     assert has_problem(GOOD.replace("\"terminal\"", "\"daemon\""), "kind")
     assert has_problem(GOOD.replace("\"linux-x64\", ", "\"amiga-68k\", "), "platforms")
     assert has_problem(GOOD.replace("[\"linux-x64\", \"windows-x64\", \"macos-arm64\"]", "[]"), "platforms")
