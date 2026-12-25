@@ -1,0 +1,174 @@
+namespace drip.core
+
+// A catalogue entry: one file `apps/<id>.toml` in the drip-catalogue repo.
+// Parsing never fails: it returns the entry (when valid) and every problem found, so a pull
+// request gets all its feedback in one run.
+
+@derive(Copy, Eq) pub enum Kind { Terminal, Desktop }
+
+@derive(Copy, Eq) pub enum ListedBy { Author, Community }
+
+@derive(Copy, Eq) pub enum Platform { LinuxX64, WindowsX64, MacosArm64 }
+
+pub fn Platform.name(p: Platform) -> str {
+    match p {
+        .LinuxX64 => "linux-x64",
+        .WindowsX64 => "windows-x64",
+        .MacosArm64 => "macos-arm64",
+    }
+}
+
+pub fn Platform.parse(s: str) -> Option<Platform> {
+    if s == "linux-x64" { return .Some(.LinuxX64) }
+    if s == "windows-x64" { return .Some(.WindowsX64) }
+    if s == "macos-arm64" { return .Some(.MacosArm64) }
+    .None
+}
+
+/// Licences that allow redistributing built binaries (SPDX ids).
+pub fn licences() -> Vec<str> { [
+    "MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "0BSD", "Unlicense",
+    "MPL-2.0", "LGPL-2.1-only", "LGPL-2.1-or-later", "LGPL-3.0-only", "LGPL-3.0-or-later",
+    "GPL-2.0-only", "GPL-2.0-or-later", "GPL-3.0-only", "GPL-3.0-or-later", "AGPL-3.0-only",
+    "AGPL-3.0-or-later",
+] }
+
+pub fn is_accepted_licence(s: str) -> bool {
+    for l in licences() { if l == s { return true } }
+    false
+}
+
+pub const MAX_SUMMARY: u64 = 120
+
+pub struct Entry {
+    pub id: str,
+    pub name: str,
+    pub summary: str,
+    pub repo: str,
+    pub commit: str,
+    /// What `blood build` compiles; "" means the package's own `entry`.
+    pub entry: str = "",
+    /// Subfolder of the repo that holds the package; "" means the root.
+    pub path: str = "",
+    pub kind: Kind,
+    pub platforms: Vec<Platform>,
+    pub licence: str,
+    pub categories: Vec<str> = [],
+    pub listed_by: ListedBy,
+}
+
+/// `owner/repo` from `https://github.com/owner/repo`.
+pub fn Entry.repo_slug(e: Entry) -> str {
+    e.repo.replace("https://github.com/", "")
+}
+
+pub fn Entry.supports(e: Entry, p: Platform) -> bool { e.platforms.contains(p) }
+
+pub struct Parsed {
+    pub entry: Option<Entry> = .None,
+    /// Each problem is "field: message".
+    pub problems: Vec<str> = [],
+}
+
+pub fn is_valid_id(s: str) -> bool {
+    if s.is_empty() || s.len() > 40 { return false }
+    let first = s.byte(0)
+    if first < 'a' || first > 'z' { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-'
+        if !ok { return false }
+    }
+    true
+}
+
+pub fn is_commit_sha(s: str) -> bool { s.len() == 40 && std.enc.is_lower_hex(s) }
+
+pub fn is_github_repo(s: str) -> bool {
+    if !s.starts_with("https://github.com/") { return false }
+    let parts = s.replace("https://github.com/", "").split("/")
+    parts.len() == 2 && !parts[0].is_empty() && !parts[1].is_empty()
+}
+
+fn need_str(doc: toml.Value, key: str, mut problems: Vec<str>) -> str {
+    if doc.get_str(key) is .Some(v) {
+        if v.trim().is_empty() { problems.push("$key: must not be empty") }
+        return v
+    }
+    problems.push("$key: missing or not a string")
+    ""
+}
+
+fn str_list(doc: toml.Value, key: str, mut problems: Vec<str>, required: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(items) = doc.get_array(key) else {
+        if required { problems.push("$key: missing or not a list") }
+        return out
+    }
+    for v in items {
+        match v {
+            .Str { v } => out.push(v.clone()),
+            _ => { problems.push("$key: every item must be a string"); return out },
+        }
+    }
+    out
+}
+
+pub fn parse_entry(text: str) -> Parsed {
+    let problems: Vec<str> = []
+    let doc = toml.parse(text) catch {
+        toml.Error { line, msg, .. } => return Parsed { problems: ["toml: line $line: $msg"] },
+    }
+
+    let id = need_str(doc, "id", mut problems)
+    if !id.is_empty() && !is_valid_id(id) {
+        problems.push("id: use 1 to 40 lowercase letters, digits or hyphens, starting with a letter")
+    }
+    let name = need_str(doc, "name", mut problems)
+    let summary = need_str(doc, "summary", mut problems)
+    if summary.len() > MAX_SUMMARY { problems.push("summary: at most $MAX_SUMMARY characters") }
+    let repo = need_str(doc, "repo", mut problems)
+    if !repo.is_empty() && !is_github_repo(repo) {
+        problems.push("repo: must look like https://github.com/owner/repo")
+    }
+    let commit = need_str(doc, "commit", mut problems)
+    if !commit.is_empty() && !is_commit_sha(commit) {
+        problems.push("commit: must be a full 40-character lowercase commit SHA")
+    }
+    let entry = doc.get_str("entry") ?? ""
+    let path = doc.get_str("path") ?? ""
+
+    let kind_s = need_str(doc, "kind", mut problems)
+    let kind = if kind_s == "desktop" { Kind.Desktop } else { Kind.Terminal }
+    if !kind_s.is_empty() && kind_s != "terminal" && kind_s != "desktop" {
+        problems.push("kind: must be \"terminal\" or \"desktop\"")
+    }
+
+    let platforms: Vec<Platform> = []
+    let plat_names = str_list(doc, "platforms", mut problems, true)
+    for n in plat_names {
+        if Platform.parse(n) is .Some(p) { platforms.push(p) } else {
+            problems.push("platforms: unknown platform \"$n\" (use linux-x64, windows-x64, macos-arm64)")
+        }
+    }
+    if doc.get_array("platforms").is_some() && plat_names.is_empty() {
+        problems.push("platforms: list at least one platform")
+    }
+
+    let licence = need_str(doc, "licence", mut problems)
+    if !licence.is_empty() && !is_accepted_licence(licence) {
+        problems.push("licence: \"$licence\" is not an accepted SPDX licence that allows redistribution")
+    }
+    let categories = str_list(doc, "categories", mut problems, false)
+
+    let listed_s = need_str(doc, "listed_by", mut problems)
+    let listed_by = if listed_s == "author" { ListedBy.Author } else { ListedBy.Community }
+    if !listed_s.is_empty() && listed_s != "author" && listed_s != "community" {
+        problems.push("listed_by: must be \"author\" or \"community\"")
+    }
+
+    if !problems.is_empty() { return Parsed { problems } }
+    Parsed {
+        entry: .Some(Entry { id, name, summary, repo, commit, entry, path, kind, platforms, licence, categories, listed_by }),
+    }
+}

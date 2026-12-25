@@ -1,0 +1,77 @@
+namespace drip.core
+
+const GOOD: str = r#"
+id = "batatui"
+name = "batatui"
+summary = "Battery and power stats in the terminal"
+repo = "https://github.com/orhun/batatui"
+commit = "148b86ce2f21cf4f38402358762f7bb8d625d682"
+entry = ""
+kind = "terminal"
+platforms = ["linux-x64", "windows-x64", "macos-arm64"]
+licence = "MIT"
+categories = ["system"]
+listed_by = "community"
+"#
+
+fn problems_of(text: str) -> Vec<str> { parse_entry(text).problems }
+
+fn has_problem(text: str, field: str) -> bool {
+    for p in problems_of(text) { if p.starts_with("$field:") { return true } }
+    false
+}
+
+test "a valid entry parses with no problems" {
+    let r = parse_entry(GOOD)
+    assert r.problems == []
+    let .Some(e) = r.entry else { assert false; return }
+    assert e.id == "batatui"
+    assert e.repo_slug() == "orhun/batatui"
+    assert e.kind == .Terminal
+    assert e.listed_by == .Community
+    assert e.platforms.len() == 3
+    assert e.supports(.WindowsX64)
+}
+
+test "broken TOML is one problem, not a crash" {
+    assert has_problem("id = ", "toml")
+}
+
+test "each required field is reported when missing" {
+    for f in ["id", "name", "summary", "repo", "commit", "kind", "platforms", "licence", "listed_by"] {
+        let lines: Vec<str> = []
+        for line in GOOD.lines() { if !line.starts_with("$f =") { lines.push(line.clone()) } }
+        assert has_problem(std.text.join(lines, "\n"), f)
+    }
+}
+
+test "bad values are reported per field" {
+    assert has_problem(GOOD.replace("id = \"batatui\"", "id = \"Bata TUI\""), "id")
+    assert has_problem(GOOD.replace("148b86ce2f21cf4f38402358762f7bb8d625d682", "main"), "commit")
+    assert has_problem(GOOD.replace("148b86ce2f21cf4f38402358762f7bb8d625d682", "148B86CE2F21CF4F38402358762F7BB8D625D682"), "commit")
+    assert has_problem(GOOD.replace("https://github.com/orhun/batatui", "https://gitlab.com/orhun/batatui"), "repo")
+    assert has_problem(GOOD.replace("https://github.com/orhun/batatui", "https://github.com/orhun"), "repo")
+    assert has_problem(GOOD.replace("\"MIT\"", "\"Proprietary\""), "licence")
+    assert has_problem(GOOD.replace("\"terminal\"", "\"daemon\""), "kind")
+    assert has_problem(GOOD.replace("\"linux-x64\", ", "\"amiga-68k\", "), "platforms")
+    assert has_problem(GOOD.replace("[\"linux-x64\", \"windows-x64\", \"macos-arm64\"]", "[]"), "platforms")
+    assert has_problem(GOOD.replace("\"community\"", "\"robot\""), "listed_by")
+}
+
+test "several problems are all reported at once" {
+    let bad = GOOD.replace("\"MIT\"", "\"Proprietary\"").replace("\"terminal\"", "\"daemon\"")
+    assert problems_of(bad).len() == 2
+    assert parse_entry(bad).entry.is_none()
+}
+
+test "a long summary is refused" {
+    let long = "x".repeat(121)
+    assert has_problem(GOOD.replace("Battery and power stats in the terminal", long), "summary")
+}
+
+test "platform names round-trip" {
+    for p in [Platform.LinuxX64, Platform.WindowsX64, Platform.MacosArm64] {
+        assert Platform.parse(p.name()) == .Some(p)
+    }
+    assert Platform.parse("linux-arm64") == .None
+}
