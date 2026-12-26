@@ -62,6 +62,12 @@ pub fn Entry.repo_slug(e: Entry) -> str {
 
 pub fn Entry.supports(e: Entry, p: Platform) -> bool { e.platforms.contains(p) }
 
+pub fn Entry.platforms_names(e: Entry) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in e.platforms { out.push(p.name()) }
+    out
+}
+
 pub struct Parsed {
     pub entry: Option<Entry> = .None,
     /// Each problem is "field: message".

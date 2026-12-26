@@ -122,6 +122,8 @@ jobs:
             "$RUNNER_TEMP/rcedit.exe" "out/$f.exe" --set-icon assets/drip.ico \
               --set-version-string ProductName Drip --set-version-string FileDescription "Drip, an app store for Blood programs"
           done
+          # The window opens no console window (Blood links everything as a console program).
+          python tools/pe-gui.py out/drip-store.exe
 
       - name: Build every catalogue app for this platform
         run: |
@@ -180,15 +182,20 @@ jobs:
           cp builds/build-linux-x64/client/*.tar.gz builds/build-windows-x64/client/*.tar.gz client/ 2>/dev/null || true
           cp client/*.tar.gz "$cat"/ 2>/dev/null || true
           version=$(grep -oE 'VERSION: str = "[^"]+"' pkgs/drip/selfupdate.blood | cut -d'"' -f2)
-          ./builds/build-linux-x64/out/drip-cat index catalogue/apps --out merged --serial "$(date +%s)" \
-            --base-url . --client-dir client --client-version "$version"
-          cp merged/index.json "$cat"/
-          # The scout's "New on GitHub, not reviewed" list, as the catalogue repo publishes it.
+          dc=./builds/build-linux-x64/out/drip-cat
+          export GITHUB_TOKEN="${{ github.token }}"
           curl -fsSL -m 60 https://blood-watch.kit-langton.workers.dev/data/latest.json -o "$RUNNER_TEMP/latest.json"
-          GITHUB_TOKEN="${{ github.token }}" ./builds/build-linux-x64/out/drip-cat scout catalogue/apps \
-            --watch "$RUNNER_TEMP/latest.json" --state "$RUNNER_TEMP/state.json" --out found --max 2500
-          ./builds/build-linux-x64/out/drip-cat index found/apps --out found --serial "$(date +%s)" --base-url .
-          cp found/index.json "$cat/discovered.json"
+          # Icons for the catalogue apps.
+          $dc icons catalogue/apps --out icons-cat && bash tools/icons.sh icons-cat
+          $dc index catalogue/apps --out merged --serial "$(date +%s)" --base-url . --client-dir client \
+            --client-version "$version" --watch "$RUNNER_TEMP/latest.json" --icons icons-cat
+          cp merged/index.json "$cat"/; cp merged/icons.tar.gz "$cat"/ 2>/dev/null || true
+          # The scout's "New on GitHub, not reviewed" list, as the catalogue repo publishes it.
+          $dc scout catalogue/apps --watch "$RUNNER_TEMP/latest.json" --state "$RUNNER_TEMP/state.json" --out found --max 3000
+          $dc icons found/apps --out icons-found && bash tools/icons.sh icons-found
+          $dc index found/apps --out found --serial "$(date +%s)" --base-url . --watch "$RUNNER_TEMP/latest.json" \
+            --icons icons-found --icons-name discovered-icons.tar.gz
+          cp found/index.json "$cat/discovered.json"; cp found/discovered-icons.tar.gz "$cat"/ 2>/dev/null || true
           cp found/*/*.readme.md "$cat"/ 2>/dev/null || true
           umask 077; printf '%s\n' "$DRIP_DEV_KEY" > "$RUNNER_TEMP/key"
           ./builds/build-linux-x64/out/drip-cat sign "$cat/index.json" --key "$RUNNER_TEMP/key"

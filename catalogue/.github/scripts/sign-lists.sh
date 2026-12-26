@@ -11,8 +11,12 @@ umask 077; printf '%s\n' "$DRIP_SIGNING_KEY" > "$key"; umask 022
 trap 'rm -f "$key"' EXIT
 
 serial=$(date +%s)
-drip-cat index apps --out "$out" --serial "$serial" --base-url .
-cp "$out/index.json" "$rel/index.json"
+watch="$RUNNER_TEMP/latest.json"
+curl -fsSL -m 60 https://blood-watch.kit-langton.workers.dev/data/latest.json -o "$watch" || echo '{}' > "$watch"
+here=$(cd "$(dirname "$0")" && pwd)
+drip-cat icons apps --out icons-cat && bash "$here/icons.sh" icons-cat
+drip-cat index apps --out "$out" --serial "$serial" --base-url . --watch "$watch" --icons icons-cat
+cp "$out/index.json" "$rel/index.json"; cp "$out/icons.tar.gz" "$rel"/ 2>/dev/null || true
 for d in "$out"/*/; do
   cp "$d"*.readme.md "$rel"/ 2>/dev/null || true
   cp "$d"*/*.tar.gz "$rel"/ 2>/dev/null || true
@@ -20,8 +24,10 @@ done
 drip-cat sign "$rel/index.json" --key "$key"
 
 if [ -d discovered/apps ] && [ -n "$(ls discovered/apps 2>/dev/null)" ]; then
-  drip-cat index discovered/apps --out discovered --serial "$serial" --base-url .
-  cp discovered/index.json "$rel/discovered.json"
+  drip-cat icons discovered/apps --out icons-found && bash "$here/icons.sh" icons-found
+  drip-cat index discovered/apps --out discovered --serial "$serial" --base-url . --watch "$watch" \
+    --icons icons-found --icons-name discovered-icons.tar.gz
+  cp discovered/index.json "$rel/discovered.json"; cp discovered/discovered-icons.tar.gz "$rel"/ 2>/dev/null || true
   cp discovered/*/*.readme.md "$rel"/ 2>/dev/null || true
   drip-cat sign "$rel/discovered.json" --key "$key"
 fi

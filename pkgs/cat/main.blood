@@ -8,6 +8,7 @@ usage:
   drip-cat build  <apps-dir> <id>|--all --out DIR  build entries for this machine's platform
   drip-cat index  <apps-dir> --out DIR --serial N --base-url URL   write DIR/index.json
                   [--client-dir DIR --client-version X.Y.Z]       also list Drip's own release
+  drip-cat icons  <apps-dir> --out DIR   download each app's icon from its repo (convert with tools/icons.sh)
   drip-cat scout  <apps-dir> --watch latest.json --state FILE --out DIR [--max N]   find new Blood programs
   drip-cat keygen <key-file>                       new signing key; prints the public key
   drip-cat sign   <file> --key <key-file>          write <file>.sig
@@ -88,6 +89,22 @@ fn cmd_index(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Proce
         let .Some(cver) = flag(a, "--client-version") else { return usage() }
         ix.client = load_client(cdir, cver, base)
     }
+    // Optional: stars and dates from a Blood Watch snapshot; categories are always filled in.
+    let watch = match flag(a, "--watch") {
+        .Some(wf) => {
+            let wt = std.sys.Fs.read_text(wf) catch { std.Malformed { .. } => "{}", _ => ? }
+            std.json.decode<Watch>(wt) ?? Watch {}
+        },
+        .None => Watch {},
+    }
+    enrich(mut ix, watch)
+    // Optional: 64x64 RGBA icons from a folder, packed next to the list.
+    if flag(a, "--icons") is .Some(idir) {
+        let n = pack_icons(mut ix, idir, out, flag(a, "--icons-name") ?? "icons.tar.gz", base) catch {
+            _ => { std.sys.Stdio.eprintln("could not pack the icons"); return 1 }
+        }
+        std.sys.Stdio.write_out("packed $n icons\n")?
+    }
     for s in skipped { std.sys.Stdio.write_out("skip $s (run drip-cat check)\n")? }
     std.sys.write_text(std.path.join(out, "index.json"), std.json.encode(ix))?
     std.sys.Stdio.write_out("wrote ${std.path.join(out, "index.json")}: ${ix.apps.len()} apps, serial $serial\n")?
@@ -126,6 +143,12 @@ fn dispatch(a: Vec<str>) -> u8 needs { http.Client, std.sys.Fs, std.sys.Stdio, s
     if c == "build" && a.len() >= 3 { return cmd_build(a)? }
     if c == "index" && a.len() >= 2 { return cmd_index(a)? }
     if c == "keygen" && a.len() == 2 { return cmd_keygen(a[1])? }
+    if c == "icons" && a.len() >= 2 {
+        let .Some(out) = flag(a, "--out") else { return usage() }
+        let n = fetch_icons(a[1], out, std.sys.Env.var("GITHUB_TOKEN") ?? "")?
+        std.sys.Stdio.write_out("downloaded $n icons to $out\n")?
+        return 0
+    }
     if c == "scout" && a.len() >= 2 {
         let .Some(watch_file) = flag(a, "--watch") else { return usage() }
         let .Some(state) = flag(a, "--state") else { return usage() }

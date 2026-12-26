@@ -70,8 +70,10 @@ jobs:
           if [ -z "$tag" ]; then echo "no release yet; build.yml publishes the list with the first one"; exit 0; fi
           key="$RUNNER_TEMP/k"; umask 077; printf '%s\n' "$DRIP_SIGNING_KEY" > "$key"; umask 022
           mkdir -p rel
-          drip-cat index discovered/apps --out discovered --serial "$(date +%s)" --base-url .
-          cp discovered/index.json rel/discovered.json
+          drip-cat icons discovered/apps --out icons-found && bash .github/scripts/icons.sh icons-found
+          drip-cat index discovered/apps --out discovered --serial "$(date +%s)" --base-url . \
+            --watch "$RUNNER_TEMP/latest.json" --icons icons-found --icons-name discovered-icons.tar.gz
+          cp discovered/index.json rel/discovered.json; cp discovered/discovered-icons.tar.gz rel/ 2>/dev/null || true
           cp discovered/*/*.readme.md rel/ 2>/dev/null || true
           drip-cat sign rel/discovered.json --key "$key"; rm -f "$key"
           gh release upload "$tag" rel/* --clobber

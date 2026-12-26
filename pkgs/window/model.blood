@@ -32,7 +32,16 @@ pub enum Msg {
     Suggest { id: str }
     OpenLink
     CancelLink
+    SetSort { how: str }
+    /// "" (all), "desktop" or "terminal".
+    Kind { kind: str }
+    /// "" (all types) or a category name.
+    Category { name: str }
+    ToggleAllPlatforms
 }
+
+/// An uploaded icon, by app id.
+pub struct IconRef { pub id: str, pub img: ui.ImageId }
 
 /// An action waiting for its `Run` message.
 pub enum Job { None, Install { id: str }, Update { id: str }, Rollback { id: str }, Remove { id: str }, Refresh }
@@ -66,6 +75,57 @@ pub struct State {
     pub discovered: Vec<drip.core.IndexApp> = [],
     /// A link waiting for the user's OK before it opens in the browser; "" when none.
     pub confirm_url: str = "",
+    pub kind: str = "",
+    pub category: str = "",
+    pub icons: Vec<IconRef> = [],
+}
+
+pub fn State.icon(s: State, id: str) -> Option<ui.ImageId> {
+    for i in s.icons { if i.id == id { return .Some(i.img) } }
+    .None
+}
+
+/// Whether `a` passes the system, kind and type filters (not the search words).
+pub fn State.keeps(s: State, a: drip.core.IndexApp) -> bool {
+    if !s.settings.all_platforms && !a.fits(s.platform) { return false }
+    if !s.kind.is_empty() && a.kind != s.kind { return false }
+    if !s.category.is_empty() && !a.categories.contains(s.category) { return false }
+    true
+}
+
+/// Apps (reviewed and not) left out because they are for other systems.
+pub fn State.other_systems(s: State) -> u64 {
+    if s.settings.all_platforms { return 0 }
+    let n: u64 = 0
+    for a in s.apps() { if !a.fits(s.platform) { n += 1 } }
+    for a in s.discovered { if !a.fits(s.platform) { n += 1 } }
+    n
+}
+
+/// Categories that have at least one app for this system, in the catalogue's order.
+pub fn State.categories(s: State) -> Vec<(str, u64)> {
+    let out: Vec<(str, u64)> = []
+    for name in category_order() {
+        let n: u64 = 0
+        for a in s.apps() { if (s.settings.all_platforms || a.fits(s.platform)) && a.categories.contains(name) { n += 1 } }
+        for a in s.discovered { if (s.settings.all_platforms || a.fits(s.platform)) && a.categories.contains(name) { n += 1 } }
+        if n > 0 { out.push((name.clone(), n)) }
+    }
+    out
+}
+
+pub fn category_order() -> Vec<str> { [
+    "games", "ai", "graphics", "audio-video", "network", "developer-tools", "files", "text",
+    "system", "science", "productivity", "utilities",
+] }
+
+pub fn category_label(name: str) -> str {
+    if name == "games" { "Games" } else if name == "ai" { "AI" } else if name == "graphics" { "Graphics" }
+    else if name == "audio-video" { "Media" } else if name == "network" { "Network" }
+    else if name == "developer-tools" { "Dev tools" } else if name == "files" { "Files" }
+    else if name == "text" { "Text" } else if name == "system" { "System" }
+    else if name == "science" { "Science" } else if name == "productivity" { "Productivity" }
+    else if name == "utilities" { "Utilities" } else { name.clone() }
 }
 
 pub fn State.apps(s: State) -> Vec<drip.core.IndexApp> {
@@ -85,7 +145,12 @@ pub fn State.found(s: State, id: str) -> Option<drip.core.IndexApp> {
 /// Not-reviewed apps matching the search; only shown under "All".
 pub fn State.visible_found(s: State) -> Vec<drip.core.IndexApp> {
     if s.filter != .All { return [] }
-    drip.search(drip.core.Index { serial: 0, blood: "", apps: s.discovered.clone() }, s.query)
+    let out: Vec<drip.core.IndexApp> = []
+    for a in drip.search(drip.core.Index { serial: 0, blood: "", apps: s.discovered.clone() }, s.query) {
+        if s.keeps(a) { out.push(a.clone()) }
+    }
+    drip.sort_apps(mut out, s.settings.sort)
+    out
 }
 
 pub fn State.is_installed(s: State, id: str) -> bool { s.installed.find(id).is_some() }
@@ -113,8 +178,11 @@ pub fn State.visible(s: State) -> Vec<drip.core.IndexApp> {
             .Installed => s.is_installed(a.id)
             .Updates => s.has_update(a.id)
         }
-        if keep { out.push(a.clone()) }
+        // Installed apps always show under Installed and Updates, whatever the filters say.
+        let shown = keep && (s.filter != .All || s.keeps(a))
+        if shown { out.push(a.clone()) }
     }
+    drip.sort_apps(mut out, s.settings.sort)
     out
 }
 
@@ -252,6 +320,10 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
         .TogglePin { id } => { s.settings.toggle_pin(id); save_settings(mut s) }
         .ToggleSelfUpdate => { s.settings.self_update = !s.settings.self_update; save_settings(mut s) }
+        .SetSort { how } => { s.settings.sort = how; save_settings(mut s) }
+        .Kind { kind } => s.kind = kind
+        .Category { name } => s.category = if s.category == name { "" } else { name }
+        .ToggleAllPlatforms => { s.settings.all_platforms = !s.settings.all_platforms; save_settings(mut s) }
     }
     move cmds
 }

@@ -43,6 +43,16 @@ pub struct IndexApp {
     pub categories: Vec<str> = [],
     pub builds: Vec<Build> = [],
     pub readme: Readme = Readme {},
+    /// GitHub stars when the list was made (popularity), and when the repo was created and
+    /// last pushed to (RFC 3339; "" when unknown).
+    pub stars: u64 = 0,
+    pub created: str = "",
+    pub updated: str = "",
+    /// Systems the program is meant for. Builds decide for catalogue apps; for not-reviewed
+    /// apps this is the scout's best guess from the README.
+    pub platforms: Vec<str> = [],
+    /// True when the list's icon pack holds `<id>.rgba`.
+    pub icon: bool = false,
 }
 
 /// Drip's own release, so clients can update themselves. Each build is a .tar.gz holding the
@@ -60,6 +70,8 @@ pub struct Index {
     /// Blood version every app in this index was built with.
     pub blood: str,
     pub apps: Vec<IndexApp> = [],
+    /// One tar.gz of 64x64 RGBA icons, `<id>.rgba` each (16384 bytes), checked like a README.
+    pub icons: Readme = Readme {},
     pub client: Client = Client {},
 }
 
@@ -72,7 +84,15 @@ pub fn IndexApp.from_entry(e: Entry, move builds: Vec<Build>) -> IndexApp {
         id: e.id.clone(), name: e.name.clone(), summary: e.summary.clone(), repo: e.repo.clone(),
         commit: e.commit.clone(), licence: e.licence.clone(), kind: e.kind.name(),
         listed_by: e.listed_by.name(), categories: e.categories.clone(), builds,
+        platforms: e.platforms_names(),
     }
+}
+
+/// Whether `app` is for `platform`: a catalogue app needs a successful build for it; an app
+/// without builds (not reviewed) goes by its listed platforms, and none listed means any.
+pub fn IndexApp.fits(app: IndexApp, platform: Platform) -> bool {
+    if !app.builds.is_empty() { return app.build_for(platform).is_some() }
+    app.platforms.is_empty() || app.platforms.contains(platform.name())
 }
 
 /// The successful build of `app` for `platform`, if there is one.

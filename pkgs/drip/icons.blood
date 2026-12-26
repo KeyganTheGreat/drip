@@ -1,0 +1,57 @@
+namespace drip
+
+// App icons: each signed list may name one tar.gz of 64x64 RGBA icons (`<id>.rgba`). It is
+// cached by checksum like a README; any problem just means letter tiles instead.
+
+pub const ICON_PX: u64 = 64
+
+pub fn Layout.icon_dir(l: Layout) -> str { std.path.join(l.home, "icons") }
+
+pub struct Icon { pub id: str, pub rgba: Vec<u8> }
+
+fn pack_ok(pack: drip.core.Readme, b: [u8]) -> bool {
+    b.len() == pack.size && std.enc.hex_32(std.crypto.sha256(b)) == pack.sha256
+}
+
+/// The icons of one list, checked against its signed size and SHA-256; [] on any problem.
+pub fn load_icons(l: Layout, pack: drip.core.Readme, fetch_new: bool) -> Vec<Icon> needs { http.Client, std.sys.Fs } {
+    if pack.url.is_empty() || pack.sha256.len() < 12 { return [] }
+    let cache = std.path.join(l.icon_dir(), "${pack.sha256[0..12]}.tar.gz")
+    let bytes: Vec<u8> = []
+    let have = false
+    if exists(cache) {
+        let got: Option<Vec<u8>> = try read_file(cache)
+        if got is .Some(b) { if pack_ok(pack, b) { bytes = b.clone(); have = true } }
+    }
+    if !have {
+        if !fetch_new { return [] }
+        let got: Option<Vec<u8>> = try fetch(pack.url, pack.size + 1)
+        let .Some(b) = got else { return [] }
+        if !pack_ok(pack, b) { return [] }
+        let _ = try make_dirs(l.icon_dir())
+        let _ = try write_atomic(cache, b)
+        bytes = b.clone()
+    }
+    let files: Option<Vec<Unpacked>> = try unpack(bytes)
+    let .Some(fs) = files else { return [] }
+    let out: Vec<Icon> = []
+    for f in fs {
+        if f.path.ends_with(".rgba") && f.bytes.len() == ICON_PX * ICON_PX * 4 {
+            out.push(Icon { id: f.path[0..f.path.len() - 5].clone(), rgba: f.bytes.clone() })
+        }
+    }
+    out
+}
+
+/// Orders apps for showing: "popular" (stars, most first), "newest" / "oldest" (repo
+/// creation date), "updated" (last push, most recent first) or "name".
+pub fn sort_apps(mut apps: Vec<drip.core.IndexApp>, how: str) {
+    if how == "name" { apps.sort_by { a, b => a.name.cmp(b.name) } }
+    else if how == "newest" { apps.sort_by { a, b => b.created.cmp(a.created) } }
+    else if how == "oldest" {
+        // Unknown dates go last.
+        apps.sort_by { a, b => (if a.created.is_empty() { "~" } else { a.created }).cmp(if b.created.is_empty() { "~" } else { b.created }) }
+    }
+    else if how == "updated" { apps.sort_by { a, b => b.updated.cmp(a.updated) } }
+    else { apps.sort_by { a, b => b.stars.cmp(a.stars) } }
+}

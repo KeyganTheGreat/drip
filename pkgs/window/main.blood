@@ -19,6 +19,20 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
             if a[i] == "--open" && i + 1 < a.len() { on(mut s, .Open { id: a[i + 1].clone() }, ui.Cmds.new()) }
             if a[i] == "--settings" { s.page = .Settings }
         }
-        ui.run("Drip", 1280.0, 800.0, move s, draw, on)
+        // Open the window ourselves so the icons can be uploaded before the first frame.
+        let sh = ui.Window.open(1280.0, 800.0, "Drip", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+        if !sh.is_open() { return 2 }
+        defer sh.close()
+        let packs: Vec<drip.core.Readme> = []
+        if s.index is .Some(ix) { packs.push(ix.icons.clone()) }
+        packs.push(drip.discovered_index(l, src, false).icons.clone())
+        for pack in packs {
+            for ic in drip.load_icons(l, pack, true) {
+                s.icons.push(IconRef { id: ic.id.clone(), img: sh.upload_image(ic.rgba, drip.ICON_PX, drip.ICON_PX) })
+            }
+        }
+        let scene = ui.Scene.new<Msg>(1280.0, 800.0)
+        sh.run_with(mut scene, mut s, 16, draw, on)
+        0
     }
 }

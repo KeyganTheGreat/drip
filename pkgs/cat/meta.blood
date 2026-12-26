@@ -1,0 +1,179 @@
+namespace drip.cat
+
+// Facts that help people choose: popularity and dates (from Blood Watch), a type (category)
+// guessed from the description when the entry names none, the systems a not-reviewed program
+// is meant for, and an icon from the repository.
+
+/// The categories Drip filters by, with the words that suggest each. First match wins, so
+/// the more specific ones come first.
+pub fn category_rules() -> Vec<(str, Vec<str>)> { [
+    ("games", ["game", "chess", "sudoku", "tetris", "snake", "puzzle", "roguelike", "arcade", "doom", "minesweeper", "wordle", "2048", "emulator", "nes ", "gameboy", "chip-8", "chip8"]),
+    ("ai", [" ai ", "ai-", "llm", "gpt", "neural", "machine learning", "transformer", "inference", "agent", "model "]),
+    ("graphics", ["graphic", "render", "ray tracer", "raytrac", "shader", "3d", "image", "pixel", "paint", "draw", "svg", "fractal", "mandelbrot", "plot", "chart", "terrain", "gpu"]),
+    ("audio-video", ["audio", "music", "sound", "synth", "midi", "video", "player", "podcast", "radio", "mp3", "wav"]),
+    ("network", ["http", "server", "network", "web ", "websocket", "dns", "proxy", "tcp", "udp", "download", "api client", "irc", "chat", "email", "ssh", "monitor"]),
+    ("developer-tools", ["compiler", "interpreter", "lint", "formatter", "debugger", "language", "parser", "repl", "lsp", "git", "build", "test", "benchmark", "code", "developer", "assembler", "vm", "bytecode"]),
+    ("text", ["markdown", "text", "editor", "note", "json", "csv", "yaml", "toml", "pdf", "document", "word", "spell", "translat", "regex", "grep", "diff"]),
+    ("files", ["file", "directory", "tree", "disk", "backup", "sync", "archive", "zip", "tar", "rename", "duplicate", "search files", "find "]),
+    ("system", ["system", "process", "cpu", "memory", "battery", "terminal", "shell", "clipboard", "window manager", "launcher", "menu bar", "menu-bar", "status bar", "clock", "timer"]),
+    ("science", ["math", "physics", "simulation", "calculator", "statistic", "chemistry", "astronomy", "matrix", "solver", "prime", "number"]),
+    ("productivity", ["todo", "task", "calendar", "habit", "pomodoro", "journal", "budget", "finance", "time track", "bookmark", "password"]),
+] }
+
+pub fn category_names() -> Vec<str> {
+    let out: Vec<str> = []
+    for (name, _) in category_rules() { out.push(name.clone()) }
+    out
+}
+
+/// One category from the name and description; "utilities" when nothing matches.
+pub fn categorize(name: str, summary: str) -> str {
+    let hay = " ${std.text.lower(name)} ${std.text.lower(summary)} "
+    for (cat, words) in category_rules() {
+        for w in words { if hay.contains(w) { return cat.clone() } }
+    }
+    "utilities"
+}
+
+fn mentions_any(hay: str, words: Vec<str>) -> bool {
+    for w in words { if hay.contains(w) { return true } }
+    false
+}
+
+/// The systems a program is meant for, guessed from its description and README: a program
+/// that names only one system's own technology is for that system; otherwise all three.
+pub fn guess_platforms(text: str) -> Vec<str> {
+    let t = " ${std.text.lower(text)} "
+    let mac = mentions_any(t, ["macos", "mac os", "appkit", "cocoa", "swiftui", "menu-bar", "menu bar", "menubar", "metal ", "iokit", "launchd", "apple silicon", "objective-c", "objc"])
+    let win = mentions_any(t, ["win32", "windows-only", "windows only", "directx", "d3d12", "powershell", "winapi", "registry"])
+    let linux = mentions_any(t, ["linux", "wayland", "x11", "xcb", "systemd", "/proc", "epoll", "io_uring"])
+    let all = ["linux-x64", "windows-x64", "macos-arm64"]
+    if mac && !win && !linux { return ["macos-arm64"] }
+    if win && !mac && !linux { return ["windows-x64"] }
+    if linux && !mac && !win && mentions_any(t, ["linux only", "linux-only", "only on linux", "only linux", "wayland", "io_uring", "/proc"]) { return ["linux-x64"] }
+    all
+}
+
+/// The description decides when it names exactly one system; otherwise the README helps.
+pub fn guess_platforms_from(desc: str, readme: str) -> Vec<str> {
+    let d = guess_platforms(desc)
+    if d.len() == 1 { return d }
+    guess_platforms("$desc $readme")
+}
+
+/// Repos whose description calls them a library, framework or bindings: they may have an
+/// example `entry`, but they are not programs people install.
+pub fn looks_like_library(desc: str) -> bool {
+    let d = " ${std.text.lower(desc)} "
+    mentions_any(d, [" library", " framework", " bindings", " sdk ", " toolkit for building", " crate ", "a blood port of the", " wrapper for", " parser combinator"])
+}
+
+/// Adds stars and dates from the Blood Watch snapshot, and a category when the entry has
+/// none.
+pub fn enrich(mut ix: drip.core.Index, watch: Watch) {
+    for i in 0..ix.apps.len() {
+        let slug = std.text.lower(ix.apps[i].repo.replace("https://github.com/", ""))
+        for r in watch.repos {
+            if std.text.lower(r.name) == slug {
+                ix.apps[i].stars = r.stars
+                ix.apps[i].created = r.createdAt.clone()
+                ix.apps[i].updated = r.pushedAt.clone()
+            }
+        }
+        if ix.apps[i].categories.is_empty() {
+            ix.apps[i].categories = [categorize(ix.apps[i].name, ix.apps[i].summary)]
+        }
+    }
+}
+
+/// Icons: `<icons_dir>/<id>.rgba` files (64x64 RGBA, made from the repo's icon by the
+/// workflow) packed into `<out>/<pack_name>`; apps with one get `icon = true`.
+pub fn pack_icons(mut ix: drip.core.Index, icons_dir: str, out: str, pack_name: str, base_url: str) -> u64
+    needs { std.sys.Fs } fails { std.sys.IoError, tar.Error } {
+    let w = tar.Writer.new()
+    let buf: Vec<u8> = []
+    let n: u64 = 0
+    for i in 0..ix.apps.len() {
+        let f = std.path.join(icons_dir, "${ix.apps[i].id}.rgba")
+        if !(std.sys.Fs.exists(f) ?? false) { continue }
+        let bytes = std.sys.Fs.read(f)?
+        if bytes.len() != ICON_BYTES { continue }
+        w.write_entry(tar.Header.file("${ix.apps[i].id}.rgba", bytes.len()), bytes, mut buf)?
+        ix.apps[i].icon = true
+        n += 1
+    }
+    w.finish(mut buf)?
+    if n == 0 { return 0 }
+    let gz = std.compress.gzip.compress(buf)
+    std.sys.Fs.write(std.path.join(out, pack_name), gz)?
+    ix.icons = drip.core.Readme { file: pack_name.clone(), url: "$base_url/$pack_name", sha256: std.enc.hex_32(std.crypto.sha256(gz)), size: gz.len() }
+    n
+}
+
+pub const ICON_SIZE: u64 = 64
+pub const ICON_BYTES: u64 = 64 * 64 * 4
+
+@derive(std.Json)
+struct TreeItem { path: str, r#type: str = "", size: u64 = 0 }
+@derive(std.Json)
+struct Tree { tree: Vec<TreeItem> = [], truncated: bool = false }
+
+/// The most likely app icon among a repo's files: `icon` beats `logo`, shallower beats
+/// deeper, PNG beats JPEG and SVG; tests, vendored code and docs screenshots are skipped.
+pub fn pick_icon(paths: Vec<(str, u64)>) -> str {
+    let best = ""
+    let best_score: i64 = -1
+    for (path, size) in paths {
+        let l = std.text.lower(path)
+        if size == 0 || size > 2 * 1024 * 1024 { continue }
+        if l.contains("test") || l.contains("vendor") || l.contains(".blood/") || l.contains("node_modules") || l.contains("screenshot") { continue }
+        let ext_ok = l.ends_with(".png") || l.ends_with(".jpg") || l.ends_with(".jpeg") || l.ends_with(".svg")
+        if !ext_ok { continue }
+        let cut: Option<u64> = try std.text.rfind(l, "/")
+        let base = match cut { .Some(i) => l[i + 1..l.len()].clone(), .None => l.clone() }
+        let score: i64 = if base.starts_with("icon") || base.starts_with("app-icon") || base.starts_with("appicon") { 300 }
+            else if base.starts_with("logo") { 200 }
+            else if base.contains("icon") { 150 }
+            else if base.contains("logo") { 100 }
+            else { continue }
+        let depth = (l.split("/").len() - 1).to_i64()
+        let fmt: i64 = if l.ends_with(".png") { 20 } else if l.ends_with(".svg") { 10 } else { 0 }
+        let total = score - depth * 15 + fmt
+        if total > best_score { best_score = total; best = path.clone() }
+    }
+    best
+}
+
+/// Finds and downloads each app's icon into `<out>/<id>.icon.<ext>`. Returns how many.
+pub fn fetch_icons(apps_dir: str, out: str, token: str) -> u64 needs { http.Client, std.sys.Fs } fails { std.sys.IoError } {
+    let (entries, _) = load_entries(apps_dir)?
+    std.sys.Fs.make_dir_all(out)?
+    let n: u64 = 0
+    for e in entries {
+        let slug = e.repo_slug()
+        let res: Option<http.ClientResponse> = try api_get_raw("/repos/$slug/git/trees/${e.commit}?recursive=1", token)
+        let .Some(r) = res else { continue }
+        if r.status != 200 { continue }
+        let tree = std.json.decode<Tree>(std.text.from_utf8(r.body) ?? "{}") ?? Tree {}
+        let paths: Vec<(str, u64)> = []
+        let prefix = if e.path.is_empty() { "" } else { "${e.path}/" }
+        for t in tree.tree {
+            if t.r#type == "blob" && t.path.starts_with(prefix) { paths.push((t.path.clone(), t.size)) }
+        }
+        let pick = pick_icon(paths)
+        if pick.is_empty() { continue }
+        let url = "https://raw.githubusercontent.com/$slug/${e.commit}/$pick"
+        let got: Option<http.ClientResponse> = try get_plain(url)
+        let .Some(g) = got else { continue }
+        if g.status != 200 || g.body.len() == 0 { continue }
+        let dot: Option<u64> = try std.text.rfind(pick, ".")
+        let ext = match dot { .Some(i) => std.text.lower(pick[i + 1..pick.len()]), .None => "png" }
+        std.sys.Fs.write(std.path.join(out, "${e.id}.icon.$ext"), g.body)?
+        n += 1
+    }
+    n
+}
+
+fn get_plain(url: str) -> http.ClientResponse needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    http.Client.execute(http.ClientRequest.get(url).with_header("User-Agent", "drip-cat")?)?
+}

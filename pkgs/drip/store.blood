@@ -35,6 +35,7 @@ fn resolve_urls(mut ix: drip.core.Index, index_url: str) {
         ix.apps[i].readme.url = resolve_url(index_url, ix.apps[i].readme.url)
     }
     for j in 0..ix.client.builds.len() { ix.client.builds[j].url = resolve_url(index_url, ix.client.builds[j].url) }
+    ix.icons.url = resolve_url(index_url, ix.icons.url)
 }
 
 /// A local path as a file:// URL ("C:\\x\\y" -> "file://C:/x/y", "/x/y" -> "file:///x/y").
@@ -86,7 +87,7 @@ pub fn Layout.discovered_file(l: Layout) -> str { std.path.join(l.home, "discove
 /// Apps the scout found on GitHub that nobody has reviewed yet. Signed like the app list; they
 /// can be read about but not installed. Any failure (offline, not published yet) falls back to
 /// the cached copy, then to an empty list: this list is never worth an error.
-pub fn discovered(l: Layout, src: Source, fetch_new: bool) -> Vec<drip.core.IndexApp> needs { http.Client, std.sys.Fs } {
+pub fn discovered_index(l: Layout, src: Source, fetch_new: bool) -> drip.core.Index needs { http.Client, std.sys.Fs } {
     let url = discovered_url(src.index_url)
     let dsrc = Source { index_url: url.clone(), public_key: src.public_key.clone() }
     if fetch_new {
@@ -99,21 +100,26 @@ pub fn discovered(l: Layout, src: Source, fetch_new: bool) -> Vec<drip.core.Inde
                     let _ = try make_dirs(l.home)
                     let _ = try write_atomic(l.discovered_file(), t)
                     let _ = try write_atomic("${l.discovered_file()}.sig", g)
-                    return found.apps.clone()
+                    return found.clone()
                 }
             }
         }
     }
-    if !exists(l.discovered_file()) { return [] }
+    let empty = drip.core.Index { serial: 0, blood: "" }
+    if !exists(l.discovered_file()) { return empty }
     let t: Option<Vec<u8>> = try read_file(l.discovered_file())
     let g: Option<Vec<u8>> = try read_file("${l.discovered_file()}.sig")
     if t is .Some(tt) {
         if g is .Some(gg) {
             let ix: Option<drip.core.Index> = try verify_and_parse(dsrc, tt, gg)
-            if ix is .Some(found) { return found.apps.clone() }
+            if ix is .Some(found) { return found.clone() }
         }
     }
-    []
+    empty
+}
+
+pub fn discovered(l: Layout, src: Source, fetch_new: bool) -> Vec<drip.core.IndexApp> needs { http.Client, std.sys.Fs } {
+    discovered_index(l, src, fetch_new).apps.clone()
 }
 
 /// Where "Suggest it" sends people: the catalogue's "Add an app" form, filled in.

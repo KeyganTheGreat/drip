@@ -390,3 +390,22 @@ test "the not-reviewed list is signed, cached, and never an error" {
         assert suggest_url(got[0]).contains("repo=https%3A%2F%2Fgithub.com%2Fx%2Fnewtool")
     }
 }
+
+test "apps fit their system, and sort by stars or dates" {
+    let base = drip.core.IndexApp { id: "a", name: "a", summary: "", repo: "", commit: C1, licence: "MIT", kind: "terminal", listed_by: "community" }
+    let mac = drip.core.IndexApp { id: "m", name: "m", platforms: ["macos-arm64"], stars: 5, created: "2026-12-20T00:00:00Z", ..base.clone() }
+    let any = drip.core.IndexApp { id: "b", name: "b", stars: 9, created: "2026-12-22T00:00:00Z", ..base.clone() }
+    let built = drip.core.IndexApp { id: "c", name: "c", builds: [drip.core.Build { platform: "linux-x64", status: "ok", file: "c.tar.gz" }], ..base.clone() }
+    assert mac.fits(.MacosArm64) && !mac.fits(.WindowsX64)
+    assert any.fits(.WindowsX64)
+    assert built.fits(.LinuxX64) && !built.fits(.WindowsX64)
+    let xs: Vec<drip.core.IndexApp> = [mac.clone(), any.clone(), built.clone()]
+    sort_apps(mut xs, "popular")
+    assert xs[0].id == "b" && xs[1].id == "m"
+    sort_apps(mut xs, "newest")
+    assert xs[0].id == "b"
+    sort_apps(mut xs, "oldest")
+    assert xs[0].id == "m" && xs[2].id == "c"
+    sort_apps(mut xs, "name")
+    assert xs[0].id == "a" || xs[0].name == "b"
+}

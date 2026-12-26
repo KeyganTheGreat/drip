@@ -14,7 +14,8 @@ pub struct Sty {
     pub card: ui.StyleId, pub fault: ui.StyleId, pub code: ui.StyleId, pub rule: ui.StyleId,
     pub update: ui.StyleId, pub installed: ui.StyleId, pub status: ui.StyleId, pub status_bad: ui.StyleId,
     pub choice: ui.StyleId, pub choice_on: ui.StyleId, pub big: ui.StyleId, pub field: ui.StyleId,
-    pub mark: ui.StyleId, pub brand: ui.StyleId,
+    pub mark: ui.StyleId, pub brand: ui.StyleId, pub sub: ui.StyleId, pub mini: ui.StyleId, pub mini_on: ui.StyleId,
+    pub tiles: Vec<ui.StyleId>, pub tile_txt: ui.StyleId, pub tile_big: ui.StyleId, pub star: ui.StyleId,
 }
 
 fn font(size: f32, face: u8) -> ui.Font { ui.Font.sized(size, face) }
@@ -64,7 +65,90 @@ pub fn styles(p: Palette, mut v: ui.View<Msg>) -> Sty {
         big: v.style(ui.Style { color: .Some(p.accent), font: font(32.0, ui.FACE_BOLD) }),
         mark: v.style(ui.Style { bg: .Some(p.accent), corners: .Circle }),
         brand: v.style(ui.Style { color: .Some(p.ink), font: font(17.0, ui.FACE_SEMIBOLD) }),
+        sub: v.style(ui.Style { bg: .Some(p.pane), pad: ui.Insets.xy(16.0, 8.0), border_w: 1.0, border: .Some(p.line) }),
+        mini: v.style(ui.Style { radius: 999.0, pad: ui.Insets.xy(10.0, 3.0), color: .Some(p.muted), bg: .Some(p.pane), font: font(12.5, ui.FACE_REGULAR), ..btn }),
+        mini_on: v.style(ui.Style { radius: 999.0, pad: ui.Insets.xy(10.0, 3.0), color: .Some(p.accent), border: .Some(p.faint), font: font(12.5, ui.FACE_SEMIBOLD), ..btn }),
+        tiles: tile_styles(p, mut v),
+        tile_txt: v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)), font: font(16.0, ui.FACE_SEMIBOLD) }),
+        tile_big: v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)), font: font(30.0, ui.FACE_SEMIBOLD) }),
+        star: v.style(ui.Style { color: .Some(p.faint), font: font(11.5, ui.FACE_REGULAR) }),
         field: v.style(ui.Style { bg: .Some(p.raised), border_w: 1.0, border: .Some(p.line), radius: 8.0, color: .Some(p.ink), caret_ink: .Some(p.accent), font: font(14.0, ui.FACE_REGULAR) }),
+    }
+}
+
+fn tile_styles(p: Palette, mut v: ui.View<Msg>) -> Vec<ui.StyleId> {
+    let out: Vec<ui.StyleId> = []
+    for c in [ui.Color.from_rgb(0xC44048, 1.0), ui.Color.from_rgb(0x4670C4, 1.0), ui.Color.from_rgb(0x349678, 1.0), ui.Color.from_rgb(0xA060C4, 1.0),
+              ui.Color.from_rgb(0xCC8034, 1.0), ui.Color.from_rgb(0x3C8CAA, 1.0), ui.Color.from_rgb(0x787884, 1.0), ui.Color.from_rgb(0xB05484, 1.0)] {
+        out.push(v.style(ui.Style { bg: .Some(c), radius: 8.0 }))
+    }
+    let _ = p
+    out
+}
+
+fn tile_index(id: str) -> u64 {
+    let h: u64 = 7
+    for i in 0..id.len() { h = (h * 31 + id.byte(i).to_u64()) % 1000003 }
+    h % 8
+}
+
+/// The app's icon, or a coloured tile with its first letter.
+fn app_icon(s: State, st: Sty, a: drip.core.IndexApp, size: f32, mut v: ui.View<Msg>) {
+    match s.icon(a.id) {
+        .Some(img) => v.image("icon", ui.Size { w: size, h: size }, img)
+        .None => {
+            let letter = first_letter(a.name)
+            v.col("icon", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, align: .Center, justify: .Center, style: st.tiles[tile_index(a.id)] }) { mut v =>
+                v.text("l", letter, if size > 40.0 { st.tile_big } else { st.tile_txt })
+            }
+        }
+    }
+}
+
+fn first_letter(name: str) -> str {
+    if name.is_empty() { return "?" }
+    let end: u64 = 1
+    while end < name.len() && !std.text.is_char_boundary(name, end) { end += 1 }
+    std.text.upper(name[0..end])
+}
+
+fn stars(n: u64) -> str { if n == 0 { "" } else if n >= 1000 { "★ ${n / 1000}.${(n % 1000) / 100}k" } else { "★ $n" } }
+
+fn sort_chip(s: State, st: Sty, key: str, label: str, mut v: ui.View<Msg>) {
+    v.button_styled("s-$key", label, if s.settings.sort == key { st.mini_on } else { st.mini }, .SetSort { how: key.clone() })
+}
+
+fn kind_chip(s: State, st: Sty, key: str, label: str, mut v: ui.View<Msg>) {
+    v.button_styled("k-$key", label, if s.kind == key { st.mini_on } else { st.mini }, .Kind { kind: key.clone() })
+}
+
+fn cat_chip(s: State, st: Sty, name: str, n: u64, mut v: ui.View<Msg>) {
+    v.button_styled("c-$name", "${category_label(name)} $n", if s.category == name { st.mini_on } else { st.mini }, .Category { name: name.clone() })
+}
+
+fn filter_bar(s: State, st: Sty, mut v: ui.View<Msg>) {
+    v.col("filters", ui.Box { gap: 6.0, style: st.sub }) { mut v =>
+        v.row("sort", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            v.text("l", "Sort", st.faint)
+            sort_chip(s, st, "popular", "Most popular", mut v)
+            sort_chip(s, st, "newest", "Newest", mut v)
+            sort_chip(s, st, "oldest", "Oldest", mut v)
+            sort_chip(s, st, "updated", "Recently updated", mut v)
+            sort_chip(s, st, "name", "A–Z", mut v)
+            v.text("gap", "   ", st.faint)
+            v.text("l2", "Kind", st.faint)
+            kind_chip(s, st, "", "All", mut v)
+            kind_chip(s, st, "desktop", "Desktop apps", mut v)
+            kind_chip(s, st, "terminal", "Terminal programs", mut v)
+            v.space()
+            let hidden = s.other_systems()
+            if hidden > 0 { v.text("hidden", "$hidden apps for other systems hidden", st.faint) }
+        }
+        v.row("types", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            v.text("l", "Type", st.faint)
+            v.button_styled("c-all", "All types", if s.category.is_empty() { st.mini_on } else { st.mini }, .Category { name: "" })
+            for (name, n) in s.categories() { cat_chip(s, st, name, n, mut v) }
+        }
     }
 }
 
@@ -110,26 +194,38 @@ fn app_list(s: State, st: Sty, mut v: ui.View<Msg>) {
         let found = s.visible_found()
         for a in apps {
             let on = a.id == open
-            v.col("app-${a.id}", ui.Box { gap: 2.0, style: if on { st.row_on } else { st.row } }) { mut v =>
+            v.row("app-${a.id}", ui.Box { gap: 12.0, align: .Center, style: if on { st.row_on } else { st.row } }) { mut v =>
                 v.on_click(.Open { id: a.id.clone() })
-                v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    v.text("name", a.name, if on { st.name_on } else { st.name })
-                    badge(s, st, a.id, mut v)
+                app_icon(s, st, a, 36.0, mut v)
+                v.col("txt", ui.Box { gap: 2.0 }) { mut v =>
+                    v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                        v.text("name", a.name, if on { st.name_on } else { st.name })
+                        badge(s, st, a.id, mut v)
+                        v.space()
+                        v.text("stars", stars(a.stars), st.star)
+                    }
+                    v.text_box("summary", a.summary, .Fill, .Hug, st.small)
                 }
-                v.text("summary", a.summary, st.small)
             }
         }
         if !found.is_empty() {
             v.col("found-head", ui.Box { gap: 2.0, style: st.row }) { mut v =>
                 v.text("h", "NEW ON GITHUB, NOT REVIEWED", st.h3)
-                v.text("n", "${found.len()} programs found by Drip's scout", st.faint)
+                v.text("n", "${found.len()} programs found by Drip's scout; read about them, suggest the good ones", st.faint)
             }
             for a in found {
                 let on = a.id == open
-                v.col("found-${a.id}", ui.Box { gap: 2.0, style: if on { st.row_on } else { st.row } }) { mut v =>
+                v.row("found-${a.id}", ui.Box { gap: 12.0, align: .Center, style: if on { st.row_on } else { st.row } }) { mut v =>
                     v.on_click(.Open { id: a.id.clone() })
-                    v.text("name", a.name, if on { st.name_on } else { st.body })
-                    v.text("summary", a.summary, st.small)
+                    app_icon(s, st, a, 36.0, mut v)
+                    v.col("txt", ui.Box { gap: 2.0 }) { mut v =>
+                        v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                            v.text("name", a.name, if on { st.name_on } else { st.body })
+                            v.space()
+                            v.text("stars", stars(a.stars), st.star)
+                        }
+                        v.text_box("summary", a.summary, .Fill, .Hug, st.small)
+                    }
                 }
             }
         }
@@ -251,7 +347,8 @@ fn readme_blocks(s: State, st: Sty, mut v: ui.View<Msg>) {
 fn found_page(s: State, st: Sty, a: drip.core.IndexApp, mut v: ui.View<Msg>) {
     v.col("page", ui.Box { gap: 18.0 }) { mut v =>
         v.button_styled("back", "← Home", st.chip, .Home)
-        v.row("head", ui.Box { gap: 16.0 }) { mut v =>
+        v.row("head", ui.Box { gap: 16.0, align: .Center }) { mut v =>
+            app_icon(s, st, a, 64.0, mut v)
             v.col("title", ui.Box { gap: 4.0 }) { mut v =>
                 v.text("name", a.name, st.h1)
                 v.text_box("summary", a.summary, .Fill, .Hug, st.body)
@@ -275,8 +372,22 @@ fn found_page(s: State, st: Sty, a: drip.core.IndexApp, mut v: ui.View<Msg>) {
                 fact(st, "ver", "Seen at", drip.short(a.commit), true, mut v)
                 fact(st, "lic", "Licence", a.licence, false, mut v)
                 fact(st, "kind", "Kind", if a.kind == "desktop" { "Desktop app (uses Blood's window library)" } else { "Terminal program" }, false, mut v)
+                more_facts(st, a, mut v)
             }
         }
+    }
+}
+
+
+fn more_facts(st: Sty, a: drip.core.IndexApp, mut v: ui.View<Msg>) {
+    fact(st, "pop", "Popularity", if a.stars == 0 { "No stars on GitHub yet" } else { "${a.stars} stars on GitHub" }, false, mut v)
+    if a.created.len() >= 10 { fact(st, "made", "Created", a.created[0..10], false, mut v) }
+    if a.updated.len() >= 10 { fact(st, "upd", "Last change", a.updated[0..10], false, mut v) }
+    if !a.categories.is_empty() { fact(st, "type", "Type", category_label(a.categories[0]), false, mut v) }
+    if !a.platforms.is_empty() {
+        let names: Vec<str> = []
+        for p in a.platforms { names.push(if p == "linux-x64" { "Linux" } else if p == "windows-x64" { "Windows" } else if p == "macos-arm64" { "macOS" } else { p.clone() }) }
+        fact(st, "sys", "Systems", std.text.join(names, ", "), false, mut v)
     }
 }
 
@@ -290,7 +401,8 @@ fn app_page(s: State, st: Sty, id: str, mut v: ui.View<Msg>) {
     }
     v.col("page", ui.Box { gap: 18.0 }) { mut v =>
         v.button_styled("back", "← Home", st.chip, .Home)
-        v.row("head", ui.Box { gap: 16.0 }) { mut v =>
+        v.row("head", ui.Box { gap: 16.0, align: .Center }) { mut v =>
+            app_icon(s, st, a, 64.0, mut v)
             v.col("title", ui.Box { gap: 4.0 }) { mut v =>
                 v.text("name", a.name, st.h1)
                 v.text_box("summary", a.summary, .Fill, .Hug, st.body)
@@ -312,6 +424,7 @@ fn app_page(s: State, st: Sty, id: str, mut v: ui.View<Msg>) {
                     .None => fact(st, "size", "Size", "not built for ${s.platform.name()}", false, mut v)
                 }
                 fact(st, "kind", "Kind", if a.kind == "terminal" { "Terminal program (runs in a terminal)" } else { "Desktop app" }, false, mut v)
+                more_facts(st, a, mut v)
                 if s.is_installed(a.id) {
                     let pinned = s.settings.is_pinned(a.id)
                     v.button_styled("pin", if pinned { "Follow updates again" } else { "Keep this version" }, st.btn, .TogglePin { id: a.id.clone() })
@@ -349,6 +462,10 @@ fn settings_page(s: State, st: Sty, mut v: ui.View<Msg>) {
                 choice(st, "pal-${p.id}", s.settings.palette == p.id, title, p.about, .SetPalette { id: p.id.clone() }, mut v)
             }
         }
+        v.col("which", ui.Box { gap: 8.0 }) { mut v =>
+            v.text("h", "WHICH APPS", st.h3)
+            choice(st, "allp", s.settings.all_platforms, "Show apps for other systems too", "Off: Drip lists only apps that run on ${s.platform.name()}. On: everything, with \"not built for this system\" where it applies.", .ToggleAllPlatforms, mut v)
+        }
         v.col("self", ui.Box { gap: 8.0 }) { mut v =>
             v.text("h", "DRIP ITSELF", st.h3)
             choice(st, "selfup", s.settings.self_update, "Update Drip automatically", "New Drip versions are signed with the same key and checked the same way.", .ToggleSelfUpdate, mut v)
@@ -373,6 +490,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let st = styles(palette(s.settings.palette), mut v)
     v.col("root", ui.Box { h: .Fill, style: st.root }) { mut v =>
         top_bar(s, st, mut v)
+        filter_bar(s, st, mut v)
         v.row("body", ui.Box { h: .Fill }) { mut v =>
             app_list(s, st, mut v)
             v.scroll("detail", ui.Box { h: .Fill, pad: ui.Insets.xy(34.0, 26.0), gap: 16.0 }) { mut v =>
