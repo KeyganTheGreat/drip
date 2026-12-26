@@ -202,7 +202,10 @@ pub fn init(l: drip.Layout, src: drip.Source, platform: drip.core.Platform) -> S
     s.auto = drip.load_auto(l)
     s.installed = drip.load_state(l) catch { drip.DripError { msg } => { s.error = msg.clone(); drip.State {} } }
     let cached = drip.exists(l.index_file())
-    let got = if cached { try drip.cached_index(l, src) } else { try drip.refresh(l, src) }
+    // Fetch a fresh list at every start (new apps, labels, builds); the cached one is the
+    // fallback when offline.
+    let fresh: Result<drip.core.Index, drip.DripError> = try drip.refresh(l, src)
+    let got: Result<drip.core.Index, drip.DripError> = match fresh { .Ok(ix) => .Ok(ix), .Err(e) => if cached { try drip.cached_index(l, src) } else { .Err(e) } }
     match got {
         .Ok(ix) => s.index = .Some(ix)
         .Err(drip.DripError { msg }) => s.error = if cached { msg.clone() } else { "Could not load the app list: $msg" }
