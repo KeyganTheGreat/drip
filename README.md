@@ -16,7 +16,7 @@
   <a href="SECURITY.md">Security</a>
 </p>
 
-![Drip showing an app page: the README on the left, source, exact version, licence and a safety note on the right](docs/images/app.png)
+![Drip in use: filtering by type, sorting, opening btree, installing it and opening Settings](docs/images/drip-demo.gif)
 
 ## What it does
 
@@ -28,11 +28,12 @@
 - **Automatic updates**, on by default, with a one-click Undo. Updates that change an app's licence or who listed it wait for you.
 - **Updates itself** the same way.
 - **Finds new Blood software.** A daily scout looks through every public Blood repository it knows of and lists new programs under **New on GitHub, not reviewed**. The build server then builds them for every system, starting with the ones named in curated awesome-blood lists, then by stars. A program that builds can be installed with a clear **checked by machine, not reviewed by a person** warning; reviewed apps move into the catalogue.
+- **Shows what an app can do and needs**: files, internet, starting other programs, C code, programs or libraries to install, from the app's own `package.blood`, which Blood enforces when it compiles.
 - **Open** any installed app from Drip: desktop apps start directly, terminal programs open in a new terminal.
 
-| Home | New on GitHub | Settings | Light theme |
+| App page | New on GitHub | Settings | Light theme |
 |---|---|---|---|
-| ![Home page: updates, installed apps, apps in the catalogue](docs/images/home.png) | ![A program found by the scout: README, "Not reviewed" note and Suggest button](docs/images/new-on-github.png) | ![Settings: update mode, colour schemes, Drip self-update](docs/images/settings.png) | ![The Clinic light theme with an "Updated automatically" line and Undo](docs/images/light-auto.png) |
+| ![An app page: README, source, exact version, licence, what it can do and what it needs](docs/images/app.png) | ![A program found by the scout: README, "Not reviewed" note and Suggest button](docs/images/new-on-github.png) | ![Settings: update mode, colour schemes, Drip self-update](docs/images/settings.png) | ![The Clinic light theme with an "Updated automatically" line and Undo](docs/images/light-auto.png) |
 
 ## Download
 
@@ -98,7 +99,8 @@ The repository holds three packages: `pkgs/core` (app list format and signatures
 
 Drip is new and so is Blood (first release December 2026). Expect rough edges. Known gaps:
 
-- The window has no app icons yet, and emoji in READMEs may show as boxes on Linux.
+- Emoji in READMEs may show as boxes on Linux.
+- Programs found on GitHub are only built by the build server; the five largest projects (over 300,000 lines) and programs that fail to build there can be read about but not installed. Building on your own computer is planned.
 - macOS: Drip does not update itself yet (that would break the app's signature); download new versions from Releases.
 - Windows and macOS builds are not code-signed or notarized.
 

@@ -138,8 +138,12 @@ pub fn entry_toml_with(id: str, r: WatchRepo, desktop: bool, readme: str) -> str
     "id = ${toml_str(id)}\nname = ${toml_str(r.name.split("/")[1])}\nsummary = ${toml_str(summary)}\nrepo = ${toml_str("https://github.com/${r.name}")}\ncommit = ${toml_str(r.commit)}\nentry = \"\"\nkind = ${toml_str(if desktop { "desktop" } else { "terminal" })}\nplatforms = [${plats}]\nlicence = ${toml_str(r.license ?? "")}\ncategories = [${toml_str(categorize(r.name.split("/")[1], desc))}]\nlisted_by = \"community\"\n"
 }
 
+/// One file of a repo at a commit, from raw.githubusercontent.com: it does not count against
+/// the API's hourly limit (1,000 calls for a workflow token), which a daily scout of ~2,000
+/// repos would exceed. `token` is unused but kept for callers.
 fn raw_file(slug: str, commit: str, path: str, token: str) -> (u16, str) needs { http.Client } {
-    let res: Option<http.ClientResponse> = try api_get_raw("/repos/$slug/contents/$path?ref=$commit", token)
+    let _ = token
+    let res: Option<http.ClientResponse> = try get_plain("https://raw.githubusercontent.com/$slug/$commit/$path")
     match res {
         .Some(r) => (r.status, std.text.from_utf8(r.body) ?? ""),
         .None => (0u16, ""),

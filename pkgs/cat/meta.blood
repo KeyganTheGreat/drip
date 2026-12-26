@@ -159,6 +159,19 @@ pub fn fetch_icons(apps_dir: str, out: str, token: str) -> u64 needs { http.Clie
     let n: u64 = 0
     for e in entries {
         let slug = e.repo_slug()
+        // One look per commit: the marker remembers which commit was looked at, so repeated
+        // runs (kept in the workflow cache) cost no API calls. GitHub allows a workflow token
+        // only 1,000 calls an hour.
+        let marker = std.path.join(out, "${e.id}.commit")
+        let seen = std.sys.Fs.read_text(marker) catch { std.sys.IoError { .. } | std.Malformed { .. } => "" }
+        if seen.trim() == e.commit { continue }
+        std.sys.write_text(marker, e.commit.clone())?
+        for ext in ["png", "jpg", "jpeg", "svg"] {
+            let old = std.path.join(out, "${e.id}.icon.$ext")
+            if std.sys.Fs.exists(old) ?? false { std.sys.Fs.remove(old)? }
+        }
+        let stale = std.path.join(out, "${e.id}.rgba")
+        if std.sys.Fs.exists(stale) ?? false { std.sys.Fs.remove(stale)? }
         let res: Option<http.ClientResponse> = try api_get_raw("/repos/$slug/git/trees/${e.commit}?recursive=1", token)
         let .Some(r) = res else { continue }
         if r.status != 200 { continue }
