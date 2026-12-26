@@ -117,6 +117,12 @@ fn run(a: Vec<str>) -> u8 needs { http.Client, std.sys.Fs, std.sys.Stdio, std.sy
     if c == "refresh" {
         let ix = refresh(l, src)?
         say("app list ${ix.serial}: ${ix.apps.len()} apps, signature valid")
+        let found = discovered(l, src, true)
+        if !found.is_empty() {
+            let built: u64 = 0
+            for f in found { if f.build_for(platform).is_some() { built += 1 } }
+            say("new on GitHub: ${found.len()} not reviewed, $built of them built for ${platform.name()} (checked by machine)")
+        }
         return 0
     }
     if c == "list" { cmd_list(l)?; return 0 }
