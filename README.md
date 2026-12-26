@@ -97,12 +97,26 @@ The repository holds three packages: `pkgs/core` (app list format and signatures
 
 ## Status
 
-Drip is new and so is Blood (first release December 2026). Expect rough edges. Known gaps:
+Drip is new and so is Blood (first release December 2026). Expect rough edges.
 
-- Emoji in READMEs may show as boxes on Linux.
-- Programs found on GitHub are only built by the build server; the five largest projects (over 300,000 lines) and programs that fail to build there can be read about but not installed. Building on your own computer is planned.
-- macOS: Drip does not update itself yet (that would break the app's signature); download new versions from Releases.
-- Windows and macOS builds are not code-signed or notarized.
+### Known gaps
+
+- **macOS is the least tested system.** Drip and the catalogue apps build and pass their tests on macOS, but no person has used the Mac version yet. Builds of programs found on GitHub reach macOS last, because GitHub often has no Mac machine free; until then they show as not installable on a Mac.
+- **macOS: Drip does not update itself** (that would break the app's signature). Download new versions from [Releases](https://github.com/KeyganTheGreat/drip/releases).
+- **Not code-signed.** Windows SmartScreen and macOS Gatekeeper warn the first time you open Drip.
+- **Programs found on GitHub** are only installable once the build server has built them, a batch every few hours. The largest projects (over 300,000 lines) and programs that fail to build can be read about but not installed.
+- **Emoji in READMEs** may show as boxes on Linux.
+
+### Planned
+
+- **Build on this PC**: for programs without a ready build, Drip checks for Blood and Clang, offers to install them, and builds the exact commit on your computer.
+- **Add any GitHub link**: paste a repository to read about it, see what it can do, and build it.
+- **Reviewing found programs**: moving the most popular ones from "checked by machine" into the reviewed catalogue, so they get the full listing.
+- **A tested Mac version**, and self-update on macOS.
+- **Code signing** for Windows and notarization for macOS.
+- **App screenshots** on app pages, from each program's README.
+
+Ideas and bug reports are welcome in [Issues](https://github.com/KeyganTheGreat/drip/issues).
 
 ## Licence
 
