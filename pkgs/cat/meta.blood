@@ -58,6 +58,14 @@ pub fn guess_platforms(text: str) -> Vec<str> {
 pub fn guess_platforms_from(desc: str, readme: str) -> Vec<str> {
     let d = guess_platforms(desc)
     if d.len() == 1 { return d }
+    // A description that names exactly one system ("A Mac app", "Windows disk visualizer").
+    let t = " ${std.text.lower(desc)} "
+    let mac = mentions_any(t, [" mac ", " mac.", " macos", "mac app", "for mac", "macbook", "apple "])
+    let win = mentions_any(t, ["windows"])
+    let linux = mentions_any(t, ["linux"])
+    if mac && !win && !linux { return ["macos-arm64"] }
+    if win && !mac && !linux { return ["windows-x64"] }
+    if linux && !mac && !win { return ["linux-x64"] }
     guess_platforms("$desc $readme")
 }
 

@@ -42,6 +42,9 @@ test "types, systems and libraries are guessed from the description" {
     assert guess_platforms("A native macOS menu-bar app") == ["macos-arm64"]
     assert guess_platforms("Runs on Linux, macOS and Windows") == ["linux-x64", "windows-x64", "macos-arm64"]
     assert guess_platforms_from("A native macOS disk explorer built with Metal", "builds on linux later") == ["macos-arm64"]
+    assert guess_platforms_from("A Mac app for yt-dlp, written in Blood", "") == ["macos-arm64"]
+    assert guess_platforms_from("Vein: Windows disk space visualizer", "") == ["windows-x64"]
+    assert guess_platforms_from("A fast grep", "Works on Linux, macOS and Windows") == ["linux-x64", "windows-x64", "macos-arm64"]
     assert looks_like_library("A Blood library for terminal user interfaces")
     assert !looks_like_library("Directory trees in the terminal")
 }

@@ -170,6 +170,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x builds/build-linux-x64/out/drip-cat
+          sudo apt-get install -y -q librsvg2-bin >/dev/null
           cat=dist/test-catalogue; mkdir -p "$cat" merged
           for p in linux-x64 macos-arm64 windows-x64; do
             [ -d "builds/build-$p/apps-build" ] && cp -r "builds/build-$p/apps-build/." merged/
