@@ -227,6 +227,8 @@ pub fn scout(apps_dir: str, watch: Watch, state_file: str, out: str, token: str,
         let id = make_id(r.name, taken)
         taken.push(id.clone())
         let readme = save_scout_readme(out, id, r, token)?
+        let (pst, ptext) = raw_file(r.name, r.commit, "package.blood", token)
+        if pst == 200 { save_access(out, id, inspect_package(ptext))? }
         std.sys.write_text(std.path.join(std.path.join(out, "apps"), "$id.toml"), entry_toml_with(id, r, v.desktop, readme))?
         report.programs.push(id.clone())
     }

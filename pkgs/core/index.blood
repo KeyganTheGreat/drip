@@ -28,6 +28,28 @@ pub struct Readme {
     pub size: u64 = 0,
 }
 
+/// What a program may do and what it needs, read from its `package.blood` and sources by the
+/// build server. Blood enforces capabilities when it compiles, so these are real limits.
+@derive(std.Json, Eq)
+pub struct Access {
+    /// False when nothing could be read (old lists, unreadable package).
+    pub known: bool = false,
+    /// Capabilities the program may use: "fs", "net", "process", "env", "stdio", "tty",
+    /// "clock", "random", "db", "scheduler".
+    pub caps: Vec<str> = [],
+    /// True when the package declares no `caps` and no `main` was found to bound it.
+    pub unlimited: bool = false,
+    /// True when it contains or links C code, which Blood cannot limit.
+    pub c_code: bool = false,
+    /// System libraries it links (`ffi` libs), and programs it starts by name.
+    pub libs: Vec<str> = [],
+    pub runs: Vec<str> = [],
+    /// Blood packages compiled into it (nothing to install).
+    pub packages: Vec<str> = [],
+    /// It opens a window (Blood's `ui`): Linux needs a Vulkan driver.
+    pub window: bool = false,
+}
+
 @derive(std.Json, Eq)
 pub struct IndexApp {
     pub id: str,
@@ -55,6 +77,7 @@ pub struct IndexApp {
     pub icon: bool = false,
     /// Curated lists that name this repo ("neiii/awesome-blood", ...).
     pub lists: Vec<str> = [],
+    pub access: Access = Access {},
 }
 
 /// Drip's own release, so clients can update themselves. Each build is a .tar.gz holding the

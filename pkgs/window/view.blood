@@ -376,6 +376,7 @@ fn found_page(s: State, st: Sty, a: drip.core.IndexApp, mut v: ui.View<Msg>) {
                 fact(st, "lic", "Licence", a.licence, false, mut v)
                 fact(st, "kind", "Kind", if a.kind == "desktop" { "Desktop app (uses Blood's window library)" } else { "Terminal program" }, false, mut v)
                 more_facts(st, a, mut v)
+                access_facts(s, st, a, mut v)
             }
         }
     }
@@ -392,6 +393,45 @@ fn more_facts(st: Sty, a: drip.core.IndexApp, mut v: ui.View<Msg>) {
         let names: Vec<str> = []
         for p in a.platforms { names.push(if p == "linux-x64" { "Linux" } else if p == "windows-x64" { "Windows" } else if p == "macos-arm64" { "macOS" } else { p.clone() }) }
         fact(st, "sys", "Systems", std.text.join(names, ", "), false, mut v)
+    }
+}
+
+fn cap_label(c: str) -> str {
+    if c == "fs" { "Read and change your files" } else if c == "net" { "Use the internet" }
+    else if c == "process" { "Start other programs" } else if c == "env" { "Read environment settings" }
+    else if c == "db" { "Use databases" } else { "" }
+}
+
+/// "What it can do" and "What it needs", from the build server's reading of the program.
+fn access_facts(s: State, st: Sty, a: drip.core.IndexApp, mut v: ui.View<Msg>) {
+    let x = a.access
+    if !x.known { return }
+    v.col("can", ui.Box { gap: 6.0, style: st.card }) { mut v =>
+        v.text("h", "WHAT IT CAN DO", st.h3)
+        if x.unlimited {
+            v.text_box("unl", "No limits declared: it can do anything your user can.", .Fill, .Hug, st.status_bad)
+        } else {
+            let any = false
+            for c in x.caps {
+                let l = cap_label(c)
+                if !l.is_empty() { any = true; v.text_box("c-$c", "•  $l", .Fill, .Hug, st.label) }
+            }
+            if !any { v.text_box("none", "Nothing beyond its own window or terminal output.", .Fill, .Hug, st.label) }
+        }
+        if x.c_code { v.text_box("c", "Contains C code, which Blood cannot limit.", .Fill, .Hug, st.status_bad) }
+        v.text_box("src", "Limits come from its package.blood and main, which Blood enforces when it compiles.", .Fill, .Hug, st.faint)
+    }
+    let needs: Vec<str> = []
+    for r in x.runs { needs.push("$r (a program it starts; install it if you don't have it)") }
+    for l in x.libs { needs.push("$l (a system library)") }
+    if x.window && s.platform == .LinuxX64 { needs.push("A Vulkan graphics driver (Mesa is enough)") }
+    v.col("needs", ui.Box { gap: 6.0, style: st.card }) { mut v =>
+        v.text("h", "WHAT IT NEEDS", st.h3)
+        if needs.is_empty() { v.text_box("n", "Nothing else to install.", .Fill, .Hug, st.label) }
+        for i in 0..needs.len() { v.text_box("n$i", "•  ${needs[i]}", .Fill, .Hug, st.label) }
+        if !x.packages.is_empty() {
+            v.text_box("pk", "Built in: ${std.text.join(x.packages, ", ")} (Blood packages, nothing to install)", .Fill, .Hug, st.faint)
+        }
     }
 }
 
@@ -444,6 +484,7 @@ fn app_page(s: State, st: Sty, id: str, mut v: ui.View<Msg>) {
                 }
                 fact(st, "kind", "Kind", if a.kind == "terminal" { "Terminal program (runs in a terminal)" } else { "Desktop app" }, false, mut v)
                 more_facts(st, a, mut v)
+                access_facts(s, st, a, mut v)
                 if s.is_installed(a.id) {
                     let pinned = s.settings.is_pinned(a.id)
                     v.button_styled("pin", if pinned { "Follow updates again" } else { "Keep this version" }, st.btn, .TogglePin { id: a.id.clone() })

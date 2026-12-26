@@ -1,0 +1,25 @@
+namespace drip.cat
+
+test "package.blood: declared caps, deps, C code and window" {
+    let a = inspect_package("Package {\n    name: \"x\"\n    entry: \"x.main\"\n    caps: [.Fs, .Stdio]\n    deps: [\n        Dep { name: \"http\", source: .Blood, caps: [.Net, .Clock] }\n        Dep { name: \"ui\", source: .Blood, allow_ffi: true }\n    ]\n}")
+    assert a.known
+    assert a.caps == ["fs", "stdio"]
+    assert !a.unlimited
+    assert a.packages == ["http", "ui"]
+    assert a.window && a.c_code
+    let b = inspect_package("Package { name: \"y\", entry: \"y.main\" }")
+    assert b.unlimited && b.caps == [] && !b.c_code
+    let d = inspect_package("Package {\n    name: \"w\"\n    deps: [Dep { name: \"wikilink\" }]\n    test_deps: [Dep { name: \"verify\" }]\n    test_caps: [.Fs]\n}")
+    assert d.packages == ["wikilink"] && d.unlimited
+    let c = inspect_package("Package {\n name: \"z\"\n ffi: .Some { value: Ffi { linux: Link { libs: [\"m\", \"optional=sqlite3\"] } } }\n}")
+    assert c.c_code && c.libs == ["sqlite3"]
+}
+
+test "sources: started programs are listed (main's needs are read but are not limits)" {
+    let (has_main, caps, runs) = scan_source("namespace y\n\npub fn main() -> u8 needs { std.sys.Fs, std.sys.Process } {\n    let c = std.sys.command(\"yt-dlp\")\n    0\n}\n")
+    assert has_main
+    assert caps == ["fs", "process"]
+    assert runs == ["yt-dlp"]
+    let (m2, c2, _) = scan_source("pub fn main() -> u8 {\n    0\n}\n")
+    assert m2 && c2 == []
+}

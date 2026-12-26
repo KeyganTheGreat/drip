@@ -65,6 +65,9 @@ def record(todo_dir, out, platform, upload, records):
         b = load(res, {})
         r = {"id": id_, "commit": e["commit"], "platform": platform, "status": b.get("status", "fail"),
              "error": b.get("error", "")[-2000:]}
+        acc = load(os.path.join(out, id_, f"{id_}.access.json"), None)
+        if acc:
+            r["access"] = acc
         if r["status"] == "ok":
             name = f"{id_}-{e['commit'][:12]}-{platform}.tar.gz"
             shutil.copy(os.path.join(out, id_, platform, b["file"]), os.path.join(upload, name))
@@ -101,6 +104,10 @@ def results(builds, apps_dir, out):
             json.dump({"platform": b["platform"], "status": b["status"], "file": b.get("file", ""),
                        "sha256": b.get("sha256", ""), "size": b.get("size", 0), "error": b.get("error", "")}, f)
         n += b["status"] == "ok"
+        # What it may do, read from its sources by the build (better than the scout's guess).
+        if b.get("access"):
+            with open(os.path.join(out, b["id"], f"{b['id']}.access.json"), "w") as f:
+                json.dump(b["access"], f)
     print(f"{n} builds for current commits")
 
 

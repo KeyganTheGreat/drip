@@ -49,7 +49,25 @@ fn cmd_info(ix: drip.core.Index, id: str, platform: drip.core.Platform) needs { 
     for b in a.builds {
         if b.status == "ok" { say("  ${b.platform}: ${b.size} bytes, sha256 ${b.sha256}") } else { say("  ${b.platform}: build failed") }
     }
+    access_lines(a.access)
     say("  This is a native program. It runs with your user's permissions; drip cannot sandbox it.")
+}
+
+/// "can:" and "needs:" lines from the build server's reading of the program.
+pub fn access_lines(x: drip.core.Access) needs { std.sys.Stdio } {
+    if !x.known { return }
+    if x.unlimited { say("  can:       anything your user can (no limits declared)") }
+    else {
+        let shown: Vec<str> = []
+        let worth: Vec<str> = ["fs", "net", "process", "env", "db"]
+        for c in x.caps { if worth.contains(c) { shown.push(c.clone()) } }
+        say("  can:       ${if shown.is_empty() { "nothing beyond its own output" } else { std.text.join(shown, ", ") }}")
+    }
+    if x.c_code { say("             contains C code, which Blood cannot limit") }
+    let needs: Vec<str> = []
+    for r in x.runs { needs.push("$r (program)") }
+    for l in x.libs { needs.push("$l (library)") }
+    say("  needs:     ${if needs.is_empty() { "nothing else to install" } else { std.text.join(needs, ", ") }}")
 }
 
 fn cmd_list(l: Layout) needs { std.sys.Fs, std.sys.Stdio } fails { DripError } {
@@ -171,6 +189,7 @@ fn run(a: Vec<str>) -> u8 needs { http.Client, std.sys.Fs, std.sys.Stdio, std.sy
                 say("  source:  ${a.repo}")
                 say("  commit:  ${a.commit}")
                 say("  licence: ${a.licence}")
+                access_lines(a.access)
                 say("  suggest it for the catalogue: ${suggest_url(a)}")
                 return 0
             }

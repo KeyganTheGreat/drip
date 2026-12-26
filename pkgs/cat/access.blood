@@ -1,0 +1,193 @@
+namespace drip.cat
+
+// What a program may do and what it needs. From `package.blood`: declared `caps`, Blood
+// package deps, `ffi` and its libraries, `ui`. From the sources (when the build server has
+// them): programs started by name (`std.sys.command("x")`) and C files. Only declared `caps`
+// limit a program: without them `main` can provide the whole system.
+
+pub fn cap_name(token: str) -> str {
+    let t = std.text.lower(token.trim().replace(".", "").replace("std.sys.", ""))
+    if t == "fs" || t == "fssys" || t == "stdsysfs" { "fs" }
+    else if t == "net" || t == "client" || t == "httpclient" || t == "httpclienthost" { "net" }
+    else if t == "process" { "process" } else if t == "env" { "env" } else if t == "stdio" { "stdio" }
+    else if t == "tty" { "tty" } else if t == "clock" { "clock" } else if t == "random" { "random" }
+    else if t == "db" { "db" } else if t == "scheduler" { "scheduler" } else { "" }
+}
+
+fn push_new(mut v: Vec<str>, s: str) { if !s.is_empty() && !v.contains(s) { v.push(s.clone()) } }
+
+/// The `[...]` list right after `key:` at byte `from`, split on commas; [] when absent.
+fn list_after(text: str, from: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let i = from
+    while i < text.len() && text.byte(i) != '[' && text.byte(i) != '\n' { i += 1 }
+    if i >= text.len() || text.byte(i) != '[' { return out }
+    let j = i + 1
+    let depth: u64 = 1
+    while j < text.len() && depth > 0 {
+        if text.byte(j) == '[' { depth += 1 } else if text.byte(j) == ']' { depth -= 1 }
+        j += 1
+    }
+    if j < i + 2 { return out }
+    let inner = text[i + 1..j - 1].clone()
+    for part in inner.split(",") { out.push(part.trim().replace("\"", "")) }
+    out
+}
+
+/// The text inside the `[...]` that starts after byte `from` (nested brackets included).
+fn bracket_block(text: str, from: u64) -> str {
+    let i = from
+    while i < text.len() && text.byte(i) != '[' { i += 1 }
+    if i >= text.len() { return "" }
+    let j = i + 1
+    let depth: u64 = 1
+    while j < text.len() && depth > 0 {
+        if text.byte(j) == '[' { depth += 1 } else if text.byte(j) == ']' { depth -= 1 }
+        j += 1
+    }
+    text[i + 1..j - 1].clone()
+}
+
+/// Byte offsets of `key` outside any `Dep {` / `Grant {` block.
+fn top_level(text: str, key: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let depth: i64 = 0
+    let inner: i64 = -1
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == '{' {
+            depth += 1
+            // An opening brace right after "Dep " or "Grant " starts a nested record.
+            let start = if i >= 6 { i - 6 } else { 0 }
+            if inner < 0 && (bytes_at_any(text, start, i, "Dep ") || bytes_at_any(text, start, i, "Grant ")) { inner = depth }
+        } else if c == '}' {
+            if depth == inner { inner = -1 }
+            depth -= 1
+        } else if inner < 0 && i + key.len() <= text.len() && bytes_at(text, i, key) && (i == 0 || !word_byte(text.byte(i - 1))) {
+            out.push(i + key.len())
+        }
+        i += 1
+    }
+    out
+}
+
+fn word_byte(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' }
+
+fn bytes_at_any(text: str, from: u64, to: u64, key: str) -> bool {
+    let i = from
+    while i + key.len() <= to { if bytes_at(text, i, key) { return true }; i += 1 }
+    false
+}
+
+/// Facts from a `package.blood`.
+pub fn inspect_package(text: str) -> drip.core.Access {
+    let a = drip.core.Access { known: true }
+    let caps_at = top_level(text, "caps:")
+    let declared = !caps_at.is_empty()
+    if declared {
+        for t in list_after(text, caps_at[0]) { push_new(mut a.caps, cap_name(t)) }
+    }
+    a.unlimited = !declared
+    // Deps: every `name: "x"` inside the deps list.
+    let deps_at = top_level(text, "deps:")
+    if !deps_at.is_empty() {
+        let block = bracket_block(text, deps_at[0])
+        for piece in block.split("name:") {
+            let t = piece.trim()
+            if t.starts_with("\"") {
+                let q: Option<u64> = try std.text.find(t[1..t.len()], "\"")
+                if q is .Some(e) { push_new(mut a.packages, t[1..e + 1].clone()) }
+            }
+        }
+    }
+    a.window = a.packages.contains("ui")
+    a.c_code = text.contains("ffi:") || text.contains("allow_ffi: true")
+    let libs_at = top_level(text, "libs:")
+    for at in libs_at {
+        for l in list_after(text, at) {
+            let n = l.replace("optional=", "")
+            let common: Vec<str> = ["m", "c", "pthread", "dl", "user32", "kernel32", "gdi32", "ole32", "shell32", "advapi32", "ws2_32"]
+            if !common.contains(n) { push_new(mut a.libs, n) }
+        }
+    }
+    a
+}
+
+/// Adds what the sources show: `main`'s needs (which bound the whole program), programs it
+/// starts by name, and C files.
+pub fn inspect_sources(mut a: drip.core.Access, dir: str) needs { std.sys.Fs } {
+    let files: Vec<str> = []
+    collect(dir, 0, mut files)
+    for f in files {
+        if f.ends_with(".c") || f.ends_with(".m") || f.ends_with(".h") { a.c_code = true; continue }
+        if !f.ends_with(".blood") || f.ends_with("_tests.blood") || f.ends_with("package.blood") { continue }
+        let t = std.sys.Fs.read_text(f) catch { std.sys.IoError { .. } | std.Malformed { .. } => continue }
+        let (_, _, runs) = scan_source(t)
+        for r in runs { push_new(mut a.runs, r) }
+    }
+}
+
+/// One source file: whether it defines `main`, the capabilities in `main`'s `needs`, and
+/// programs it starts by name (`std.sys.command("x")`).
+pub fn scan_source(t: str) -> (bool, Vec<str>, Vec<str>) {
+    let caps: Vec<str> = []
+    let runs: Vec<str> = []
+    let has_main = false
+    let m: Option<u64> = try std.text.find(t, "fn main(")
+    if m is .Some(i) {
+        has_main = true
+        let tail = t[i..std.text.floor_char_boundary(t, std.num.min(t.len(), i + 400))].clone()
+        let n: Option<u64> = try std.text.find(tail, "needs {")
+        let b: Option<u64> = try std.text.find(tail, "{\n")
+        if n is .Some(ni) {
+            let before_body = match b { .Some(bi) => ni < bi, .None => true }
+            if before_body {
+                let inner = tail[ni + 7..tail.len()].clone()
+                let close: Option<u64> = try std.text.find(inner, "}")
+                if close is .Some(ci) {
+                    let list = inner[0..ci].clone()
+                    for tok in list.split(",") { push_new(mut caps, cap_name(last_part(tok))) }
+                }
+            }
+        }
+    }
+    let pieces = t.split("command(\"")
+    for k in 1..pieces.len() {
+        let piece = pieces[k].clone()
+        let q: Option<u64> = try std.text.find(piece, "\"")
+        if q is .Some(e) {
+            let name = piece[0..e].clone()
+            if name.len() > 0 && name.len() < 40 && !name.contains(" ") && !name.contains("$") { push_new(mut runs, name) }
+        }
+    }
+    (has_main, caps, runs)
+}
+
+fn collect(dir: str, depth: u64, mut out: Vec<str>) needs { std.sys.Fs } {
+    if depth > 6 || out.len() > 2000 { return }
+    let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return }
+    for e in entries {
+        if e.name.starts_with(".") || e.name == "target" || e.name == "node_modules" || e.name == "tests" { continue }
+        let p = std.path.join(dir, e.name)
+        if e.kind == .Dir { collect(p, depth + 1, mut out) } else if e.kind == .File { out.push(p) }
+    }
+}
+
+fn last_part(tok: str) -> str {
+    let parts = tok.split(".")
+    if parts.is_empty() { tok.clone() } else { parts[parts.len() - 1].clone() }
+}
+
+pub fn access_name(id: str) -> str { "$id.access.json" }
+
+pub fn save_access(out: str, id: str, a: drip.core.Access) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.join(out, id))?
+    std.sys.write_text(std.path.join(std.path.join(out, id), access_name(id)), std.json.encode(a))?
+}
+
+pub fn load_access(out: str, id: str) -> drip.core.Access needs { std.sys.Fs } {
+    let p = std.path.join(std.path.join(out, id), access_name(id))
+    let t = std.sys.Fs.read_text(p) catch { std.sys.IoError { .. } | std.Malformed { .. } => return drip.core.Access {} }
+    std.json.decode<drip.core.Access>(t) ?? drip.core.Access {}
+}

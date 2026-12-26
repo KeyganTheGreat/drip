@@ -48,6 +48,7 @@ pub fn make_index_with(apps_dir: str, out: str, base_url: str, builds_url: str, 
     for e in entries {
         let app = drip.core.IndexApp.from_entry(e, load_builds(out, e.id, builds_url))
         app.readme = load_readme(out, e.id, base_url)
+        app.access = load_access(out, e.id)
         ix.apps.push(app)
     }
     (ix, skipped)

@@ -83,6 +83,16 @@ pub fn build_entry(e: drip.core.Entry, platform: drip.core.Platform, out: str) -
 
     // Same commit on every platform, so every build writes the same README; the last one wins.
     save_readme(out, e, src, pkg)?
+    // What it may do and needs: package.blood plus its sources.
+    // A workspace keeps the program in a member folder named like its entry ("cli.main").
+    let member = if std.sys.Fs.exists(std.path.join(pkg, "package.blood"))? || e.entry.is_empty() { pkg.clone() }
+        else { std.path.join(pkg, e.entry.split(".")[0]) }
+    let ptext = std.sys.Fs.read_text(std.path.join(member, "package.blood")) catch { std.sys.IoError { .. } | std.Malformed { .. } => "" }
+    if !ptext.is_empty() {
+        let acc = inspect_package(ptext)
+        inspect_sources(mut acc, member)
+        save_access(out, e.id, acc)?
+    }
 
     let exe = if platform == .WindowsX64 { "${e.id}.exe" } else { e.id.clone() }
     let bin = std.path.join(std.path.join(dir, "bin"), exe)
