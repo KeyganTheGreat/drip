@@ -20,7 +20,8 @@
 
 ## What it does
 
-- **Browse and search** every app in the catalogue, with each app's README on its page.
+- **Browse and search** every app in the catalogue, with each app's icon, GitHub stars and README.
+- **Sort and filter**: most popular, newest, oldest, recently updated or A–Z; desktop apps or terminal programs; by type (games, AI, graphics, network, developer tools and more). Only apps that run on your system are listed unless you ask for all.
 - **Install, update, undo an update, remove**, from the window or the `drip` command.
 - **Prebuilt for your system.** A build server compiles each app from an exact commit for Linux, macOS and Windows, so you never need the Blood toolchain (about 240 MB) or a C compiler.
 - **Checked before anything runs.** The app list is signed; every download is checked against it. A changed file, an older list played back, or an unsigned list is refused and nothing is installed.
