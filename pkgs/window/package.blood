@@ -2,6 +2,12 @@ Package {
     name: "drip.window"
     version: "0.1.0"
     entry: "drip.window.main"
+    // native_icon.c: the window's title-bar icon on Windows (pkg/ui sets none).
+    ffi: .Some { value: Ffi {
+        symbols: ["drip_win_*"]
+        common: Link { c_sources: ["native_icon.c"] }
+        windows: Link { libs: ["user32"] }
+    } }
     deps: [
         Dep { name: "drip", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
         Dep { name: "drip.core" },

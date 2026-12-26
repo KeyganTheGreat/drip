@@ -1,0 +1,8 @@
+namespace drip.window
+
+/// Small native helpers (native_icon.c).
+@derive(abi.C)
+pub extern service Native {
+    /// Gives this process's windows the .exe's icon; 1 when set, 0 elsewhere or without one.
+    fn set_window_icon() -> u64 = "drip_win_set_icon"
+}
