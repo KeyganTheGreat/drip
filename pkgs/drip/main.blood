@@ -14,6 +14,7 @@ usage:
   drip refresh              download the latest app list (checks its signature)
   drip search [words]       find apps
   drip info <app>           details and safety facts for one app
+  drip open <app>           start an installed app (terminal programs open in a new terminal)
   drip new [words] [--all]  programs found on GitHub, not reviewed yet, most popular first
                             (only ones for this system unless --all)
   drip readme <app>         the app's README, as published with the signed list
@@ -141,6 +142,11 @@ fn run(a: Vec<str>) -> u8 needs { http.Client, std.sys.Fs, std.sys.Stdio, std.sy
         if hits.is_empty() { say("no apps match") }
         return 0
     }
+    if c == "open" && rest.len() == 1 {
+        let desktop = match ix.find(rest[0]) { .Some(a) => a.kind == "desktop", .None => false }
+        say(open_app(l, rest[0], desktop, platform)?)
+        return 0
+    }
     if c == "new" {
         let all = rest.contains("--all")
         let words: Vec<str> = []
@@ -185,15 +191,18 @@ fn run(a: Vec<str>) -> u8 needs { http.Client, std.sys.Fs, std.sys.Stdio, std.sy
         return 0
     }
     if c == "install" && !rest.is_empty() {
+        let found = discovered(l, src, false)
+        let all = with_found(ix, found)
         for id in rest {
             if ix.find(id).is_none() {
-                for f in discovered(l, src, false) {
-                    if f.id == id {
-                        fail oops("$id is not reviewed yet, so Drip has not built or checked it and cannot install it. Suggest it: ${suggest_url(f)}")
+                for f in found {
+                    if f.id == id && f.build_for(platform).is_none() {
+                        fail oops("$id is not reviewed yet and has no build for ${platform.name()}, so Drip cannot install it. Suggest it: ${suggest_url(f)}")
                     }
                 }
             }
-            say(install(l, ix, id, platform)?)
+            say(install(l, all, id, platform)?)
+            if ix.find(id).is_none() { say("note: $id is $MACHINE_CHECKED") }
         }
         path_hint(l)
         return 0
@@ -211,7 +220,7 @@ fn run(a: Vec<str>) -> u8 needs { http.Client, std.sys.Fs, std.sys.Stdio, std.sy
     }
     if c == "self-update" { say(self_update(refresh(l, src)?, exe_dir, platform)?); return 0 }
     if c == "update" {
-        let fresh = refresh(l, src)?
+        let fresh = with_found(refresh(l, src)?, discovered(l, src, true))
         let ids: Vec<str> = []
         if rest.is_empty() { for x in load_state(l)?.apps { ids.push(x.id.clone()) } } else { ids = rest }
         if ids.is_empty() { say("nothing installed") }

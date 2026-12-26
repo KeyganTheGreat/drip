@@ -53,6 +53,8 @@ pub struct IndexApp {
     pub platforms: Vec<str> = [],
     /// True when the list's icon pack holds `<id>.rgba`.
     pub icon: bool = false,
+    /// Curated lists that name this repo ("neiii/awesome-blood", ...).
+    pub lists: Vec<str> = [],
 }
 
 /// Drip's own release, so clients can update themselves. Each build is a .tar.gz holding the

@@ -24,7 +24,6 @@ concurrency:
 
 env:
   BLOOD_VERSION: "0.0.22"
-  DRIP_REF: "main"      # pin to a drip release tag once one exists
 
 jobs:
   check:
@@ -75,6 +74,8 @@ jobs:
       - name: Write and sign the app list and the not-reviewed list
         env:
           DRIP_SIGNING_KEY: ${{ secrets.DRIP_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: bash .github/scripts/sign-lists.sh out rel
       - uses: actions/attest-build-provenance@v2
         with:

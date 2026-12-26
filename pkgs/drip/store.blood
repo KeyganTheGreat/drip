@@ -122,6 +122,18 @@ pub fn discovered(l: Layout, src: Source, fetch_new: bool) -> Vec<drip.core.Inde
     discovered_index(l, src, fetch_new).apps.clone()
 }
 
+/// The catalogue plus the not-reviewed apps the build server has built ("checked by machine"),
+/// so they can be installed and updated the same way. Catalogue entries win on an id clash.
+pub fn with_found(ix: drip.core.Index, found: Vec<drip.core.IndexApp>) -> drip.core.Index {
+    let all = ix.clone()
+    for f in found {
+        if ix.find(f.id).is_none() && !f.builds.is_empty() { all.apps.push(f.clone()) }
+    }
+    all
+}
+
+pub const MACHINE_CHECKED: str = "checked by machine (it builds and its licence is permissive), not reviewed by a person"
+
 /// Where "Suggest it" sends people: the catalogue's "Add an app" form, filled in.
 pub fn suggest_url(app: drip.core.IndexApp) -> str {
     let repo = app.repo.replace(":", "%3A").replace("/", "%2F")

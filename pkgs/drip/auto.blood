@@ -83,7 +83,7 @@ pub fn auto_update(l: Layout, src: Source, platform: drip.core.Platform, now: st
     report.held = []
     report.failed = []
     if s.updates == "off" { return report }
-    let ix = refresh(l, src)?
+    let ix = with_found(refresh(l, src)?, discovered(l, src, true))
     let log: Vec<str> = []
     for cur in load_state(l)?.apps {
         if s.is_pinned(cur.id) { continue }

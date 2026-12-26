@@ -26,7 +26,6 @@ concurrency:
 
 env:
   BLOOD_VERSION: "0.0.22"
-  DRIP_REF: "main"
   WATCH_URL: "https://blood-watch.kit-langton.workers.dev/data/latest.json"
 
 jobs:
@@ -67,15 +66,8 @@ jobs:
         run: |
           set -euo pipefail
           tag=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
-          if [ -z "$tag" ]; then echo "no release yet; build.yml publishes the list with the first one"; exit 0; fi
-          key="$RUNNER_TEMP/k"; umask 077; printf '%s\n' "$DRIP_SIGNING_KEY" > "$key"; umask 022
-          mkdir -p rel
-          drip-cat icons discovered/apps --out icons-found && bash .github/scripts/icons.sh icons-found
-          drip-cat index discovered/apps --out discovered --serial "$(date +%s)" --base-url . \
-            --watch "$RUNNER_TEMP/latest.json" --icons icons-found --icons-name discovered-icons.tar.gz
-          cp discovered/index.json rel/discovered.json; cp discovered/discovered-icons.tar.gz rel/ 2>/dev/null || true
-          cp discovered/*/*.readme.md rel/ 2>/dev/null || true
-          drip-cat sign rel/discovered.json --key "$key"; rm -f "$key"
+          if [ -z "$tag" ] || [ "$tag" = found-builds ]; then echo "no release yet; build.yml publishes the list with the first one"; exit 0; fi
+          bash .github/scripts/found-list.sh rel
           gh release upload "$tag" rel/* --clobber
       - name: Open a pull request per app update
         env:

@@ -55,3 +55,8 @@ test "icons: icon beats logo, shallow beats deep, tests and screenshots are skip
     assert pick_icon([("tests/icon.png", 10), ("screenshot-logo.png", 10)]) == ""
     assert pick_icon([("README.md", 10)]) == ""
 }
+
+test "links to repos are pulled out of a list" {
+    let got = github_links("- [btree](https://github.com/Ishaan-Jindal/btree) and github.com/a/b.git, again https://github.com/ishaan-jindal/btree/tree/main")
+    assert got == ["ishaan-jindal/btree", "a/b"]
+}

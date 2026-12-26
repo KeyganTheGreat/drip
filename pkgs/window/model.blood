@@ -32,6 +32,7 @@ pub enum Msg {
     Suggest { id: str }
     OpenLink
     CancelLink
+    Launch { id: str }
     SetSort { how: str }
     /// "" (all), "desktop" or "terminal".
     Kind { kind: str }
@@ -132,8 +133,16 @@ pub fn State.apps(s: State) -> Vec<drip.core.IndexApp> {
     match s.index { .Some(ix) => ix.apps.clone(), .None => [] }
 }
 
+/// A catalogue app, or a not-reviewed one the build server has built (installable).
 pub fn State.app(s: State, id: str) -> Option<drip.core.IndexApp> {
-    match s.index { .Some(ix) => ix.find(id), .None => .None }
+    if s.index is .Some(ix) { if ix.find(id) is .Some(a) { return .Some(a) } }
+    for f in s.discovered { if f.id == id && !f.builds.is_empty() { return .Some(f.clone()) } }
+    .None
+}
+
+/// True for apps in the reviewed catalogue.
+pub fn State.reviewed(s: State, id: str) -> bool {
+    match s.index { .Some(ix) => ix.find(id).is_some(), .None => false }
 }
 
 /// A not-reviewed app found on GitHub, by id.
@@ -239,14 +248,16 @@ fn apply_schedule(mut s: State) needs { std.sys.Fs, std.sys.Process } {
 }
 
 fn do_job(mut s: State, move job: Job) -> str needs { http.Client, std.sys.Fs } fails { drip.DripError } {
-    let ix = match s.index { .Some(ix) => ix.clone(), .None => drip.core.Index { serial: 0, blood: "" } }
+    let base = match s.index { .Some(ix) => ix.clone(), .None => drip.core.Index { serial: 0, blood: "" } }
+    let ix = drip.with_found(base, s.discovered)
     match job {
         .None => ""
         .Install { id } => drip.install(s.layout, ix, id, s.platform)?
         .Update { id } => {
             let fresh = drip.refresh(s.layout, s.source)?
             s.index = .Some(fresh.clone())
-            drip.update(s.layout, fresh, id, s.platform)?
+            s.discovered = drip.discovered(s.layout, s.source, true)
+            drip.update(s.layout, drip.with_found(fresh, s.discovered), id, s.platform)?
         }
         .Rollback { id } => drip.rollback(s.layout, id, s.platform)?
         .Remove { id } => drip.remove(s.layout, id, s.platform)?
@@ -320,6 +331,13 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
         .TogglePin { id } => { s.settings.toggle_pin(id); save_settings(mut s) }
         .ToggleSelfUpdate => { s.settings.self_update = !s.settings.self_update; save_settings(mut s) }
+        .Launch { id } => {
+            let desktop = match s.app(id) { .Some(a) => a.kind == "desktop", .None => match s.found(id) { .Some(f) => f.kind == "desktop", .None => false } }
+            match try drip.open_app(s.layout, id, desktop, s.platform) {
+                .Ok(line) => { s.note = line; s.error = "" }
+                .Err(drip.DripError { msg }) => s.error = msg.clone()
+            }
+        }
         .SetSort { how } => { s.settings.sort = how; save_settings(mut s) }
         .Kind { kind } => s.kind = kind
         .Category { name } => s.category = if s.category == name { "" } else { name }

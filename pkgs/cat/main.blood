@@ -8,6 +8,7 @@ usage:
   drip-cat build  <apps-dir> <id>|--all --out DIR  build entries for this machine's platform
   drip-cat index  <apps-dir> --out DIR --serial N --base-url URL   write DIR/index.json
                   [--client-dir DIR --client-version X.Y.Z]       also list Drip's own release
+  drip-cat lists  <out.json>              repos named in the curated awesome-blood lists (for index --lists)
   drip-cat icons  <apps-dir> --out DIR   download each app's icon from its repo (convert with tools/icons.sh)
   drip-cat scout  <apps-dir> --watch latest.json --state FILE --out DIR [--max N]   find new Blood programs
   drip-cat keygen <key-file>                       new signing key; prints the public key
@@ -83,7 +84,8 @@ fn cmd_index(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Proce
     let .Some(serial_s) = flag(a, "--serial") else { return usage() }
     let .Some(base) = flag(a, "--base-url") else { return usage() }
     let serial = std.num.parse_u64(serial_s) catch { std.Malformed { .. } | std.Overflow { .. } => { std.sys.Stdio.eprintln("--serial must be a whole number"); return 2 } }
-    let (ix, skipped) = make_index(a[1], out, base, serial, blood_version())?
+    let builds_base = flag(a, "--builds-base-url") ?? base.clone()
+    let (ix, skipped) = make_index_with(a[1], out, base, builds_base, serial, blood_version())?
     // Optional: Drip's own release, so clients can update themselves.
     if flag(a, "--client-dir") is .Some(cdir) {
         let .Some(cver) = flag(a, "--client-version") else { return usage() }
@@ -98,6 +100,10 @@ fn cmd_index(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Proce
         .None => Watch {},
     }
     enrich(mut ix, watch)
+    if flag(a, "--lists") is .Some(lf) {
+        let lt = std.sys.Fs.read_text(lf) catch { std.Malformed { .. } => "{}", _ => ? }
+        add_lists(mut ix, std.json.decode<Lists>(lt) ?? Lists {})
+    }
     // Optional: 64x64 RGBA icons from a folder, packed next to the list.
     if flag(a, "--icons") is .Some(idir) {
         let n = pack_icons(mut ix, idir, out, flag(a, "--icons-name") ?? "icons.tar.gz", base) catch {
@@ -143,6 +149,12 @@ fn dispatch(a: Vec<str>) -> u8 needs { http.Client, std.sys.Fs, std.sys.Stdio, s
     if c == "build" && a.len() >= 3 { return cmd_build(a)? }
     if c == "index" && a.len() >= 2 { return cmd_index(a)? }
     if c == "keygen" && a.len() == 2 { return cmd_keygen(a[1])? }
+    if c == "lists" && a.len() == 2 {
+        let l = fetch_lists(std.sys.Env.var("GITHUB_TOKEN") ?? "")
+        std.sys.write_text(a[1], std.json.encode(l))?
+        std.sys.Stdio.write_out("${l.hits.len()} repos named in ${curated_lists().len()} curated lists -> ${a[1]}\n")?
+        return 0
+    }
     if c == "icons" && a.len() >= 2 {
         let .Some(out) = flag(a, "--out") else { return usage() }
         let n = fetch_icons(a[1], out, std.sys.Env.var("GITHUB_TOKEN") ?? "")?

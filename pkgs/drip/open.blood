@@ -1,0 +1,46 @@
+namespace drip
+
+// "Open" after install: a desktop app starts by itself; a terminal program opens in a new
+// terminal window, so the user sees its output (and its usage text when it needs arguments).
+
+fn detached(program: str, args: Vec<str>) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    match try std.sys.Process.run_status(cmd) {
+        .Ok(out) => out.status == std.sys.Exit.Code { code: 0 },
+        .Err(std.sys.IoError { .. }) => false,
+    }
+}
+
+fn sh_quote(s: str) -> str { "'${s.replace("'", "'\\''")}'" }
+
+/// Starts installed app `id`. `desktop` is the app's kind from the list. Returns a line for
+/// the status bar.
+pub fn open_app(l: Layout, id: str, desktop: bool, platform: drip.core.Platform) -> str needs { std.sys.Fs, std.sys.Process } fails { DripError } {
+    let st = load_state(l)?
+    let .Some(cur) = st.find(id) else { fail oops("$id is not installed") }
+    let exe = std.path.join(std.path.join(l.home, cur.dir), cur.exe)
+    let dir = std.path.join(l.home, cur.dir)
+    let ok = match platform {
+        .WindowsX64 => if desktop {
+            detached("cmd", ["/c", "start", "", "/D", dir, exe])
+        } else {
+            // A new console that runs the program and stays open.
+            detached("cmd", ["/c", "start", id.clone(), "/D", dir.clone(), "cmd", "/k", exe])
+        },
+        .MacosArm64 => if desktop {
+            detached("sh", ["-c", "nohup ${sh_quote(exe)} >/dev/null 2>&1 &"])
+        } else {
+            detached("open", ["-a", "Terminal", exe])
+        },
+        .LinuxX64 => if desktop {
+            detached("sh", ["-c", "setsid ${sh_quote(exe)} >/dev/null 2>&1 &"])
+        } else {
+            let run = "${sh_quote(exe)}; exec \"$${SHELL:-sh}\""
+            let script = "for t in x-terminal-emulator gnome-terminal konsole xfce4-terminal kitty alacritty xterm; do command -v \"$$t\" >/dev/null || continue; if [ \"$$t\" = gnome-terminal ]; then setsid gnome-terminal -- sh -c ${sh_quote(run)} >/dev/null 2>&1 & else setsid \"$$t\" -e sh -c ${sh_quote(run)} >/dev/null 2>&1 & fi; exit 0; done; exit 1"
+            detached("sh", ["-c", script])
+        },
+    }
+    if !ok { fail oops(if desktop { "could not start $id" } else { "could not open a terminal for $id; run `$id` in one yourself" }) }
+    if desktop { "started $id" } else { "opened $id in a new terminal" }
+}

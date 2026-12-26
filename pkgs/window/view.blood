@@ -221,6 +221,8 @@ fn app_list(s: State, st: Sty, mut v: ui.View<Msg>) {
                     v.col("txt", ui.Box { gap: 2.0 }) { mut v =>
                         v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                             v.text("name", a.name, if on { st.name_on } else { st.body })
+                            if s.is_installed(a.id) { badge(s, st, a.id, mut v) }
+                            else if a.build_for(s.platform).is_some() { v.text("built", "Ready to install", st.installed) }
                             v.space()
                             v.text("stars", stars(a.stars), st.star)
                         }
@@ -283,7 +285,7 @@ fn home(s: State, st: Sty, mut v: ui.View<Msg>) {
                 v.text("n", "${s.installed.apps.len()}", st.big)
                 for cur in s.installed.apps {
                     let summary = match s.app(cur.id) { .Some(a) => a.summary.clone(), .None => "No longer in the catalogue" }
-                    mini_row(st, "i-${cur.id}", cur.id, summary, "Details", false, .Open { id: cur.id.clone() }, mut v)
+                    mini_row(st, "i-${cur.id}", cur.id, summary, "Open", true, .Launch { id: cur.id.clone() }, mut v)
                 }
                 if s.installed.apps.is_empty() { v.text("none", "Nothing installed yet.", st.small) }
             }
@@ -316,7 +318,8 @@ fn actions(s: State, st: Sty, a: drip.core.IndexApp, mut v: ui.View<Msg>) {
         match s.installed.find(a.id) {
             .None => v.button_styled("install", "Install", st.primary, .Install { id: a.id.clone() })
             .Some(cur) => {
-                if s.has_update(a.id) { v.button_styled("update", "Update", st.primary, .Update { id: a.id.clone() }) }
+                v.button_styled("open", "Open", st.primary, .Launch { id: a.id.clone() })
+                if s.has_update(a.id) { v.button_styled("update", "Update", st.btn, .Update { id: a.id.clone() }) }
                 if !cur.previous_commit.is_empty() { v.button_styled("rollback", "Undo update", st.btn, .Rollback { id: a.id.clone() }) }
                 v.button_styled("remove", "Remove", st.btn, .Remove { id: a.id.clone() })
             }
@@ -384,6 +387,7 @@ fn more_facts(st: Sty, a: drip.core.IndexApp, mut v: ui.View<Msg>) {
     if a.created.len() >= 10 { fact(st, "made", "Created", a.created[0..10], false, mut v) }
     if a.updated.len() >= 10 { fact(st, "upd", "Last change", a.updated[0..10], false, mut v) }
     if !a.categories.is_empty() { fact(st, "type", "Type", category_label(a.categories[0]), false, mut v) }
+    if !a.lists.is_empty() { fact(st, "lists", "Listed in", std.text.join(a.lists, ", "), false, mut v) }
     if !a.platforms.is_empty() {
         let names: Vec<str> = []
         for p in a.platforms { names.push(if p == "linux-x64" { "Linux" } else if p == "windows-x64" { "Windows" } else if p == "macos-arm64" { "macOS" } else { p.clone() }) }
@@ -392,7 +396,9 @@ fn more_facts(st: Sty, a: drip.core.IndexApp, mut v: ui.View<Msg>) {
 }
 
 fn app_page(s: State, st: Sty, id: str, mut v: ui.View<Msg>) {
-    if s.app(id).is_none() {
+    // A found app is a normal page once it has a build for this system (or is installed).
+    let usable = match s.app(id) { .Some(a) => s.reviewed(id) || a.fits(s.platform) || s.is_installed(id), .None => false }
+    if !usable {
         if s.found(id) is .Some(f) { found_page(s, st, f, mut v); return }
     }
     let .Some(a) = s.app(id) else {
@@ -412,11 +418,24 @@ fn app_page(s: State, st: Sty, id: str, mut v: ui.View<Msg>) {
         v.row("cols", ui.Box { gap: 30.0 }) { mut v =>
             v.col("main", ui.Box { gap: 10.0 }) { mut v => readme_blocks(s, st, mut v) }
             v.col("side", ui.Box { w: .Fixed { pt: 300.0 }, gap: 9.0 }) { mut v =>
+                if !s.reviewed(a.id) {
+                    v.col("machine", ui.Box { style: st.fault }) { mut v =>
+                        v.text_box("t", "Checked by machine, not reviewed by a person. Drip's build server built it from the exact commit below and its licence is permissive, but nobody has read its code. Install it only if you trust the source.", .Fill, .Hug, st.label)
+                    }
+                    v.button_styled("suggest", "Suggest it for review", st.btn, .Suggest { id: a.id.clone() })
+                    if !s.confirm_url.is_empty() {
+                        v.row("confirm", ui.Box { gap: 8.0, align: .Center, style: st.card }) { mut v =>
+                            v.text_box("t", "Opens github.com in your browser.", .Fill, .Hug, st.small)
+                            v.button_styled("open", "Open GitHub", st.primary, .OpenLink)
+                            v.button_styled("cancel", "Cancel", st.btn, .CancelLink)
+                        }
+                    }
+                }
                 fact(st, "src", "Source", a.repo.replace("https://", ""), true, mut v)
                 let mine = match s.installed.find(a.id) { .Some(cur) => if cur.commit != a.commit { "  (you have ${drip.short(cur.commit)})" } else { "" }, .None => "" }
                 fact(st, "ver", "Exact version", "${drip.short(a.commit)}$mine", true, mut v)
                 fact(st, "lic", "Licence", a.licence, false, mut v)
-                fact(st, "by", "Listed by", if a.listed_by == "author" { "Its author" } else { "The community, not its author" }, false, mut v)
+                fact(st, "by", "Listed by", if !s.reviewed(a.id) { "Drip's scout (not reviewed)" } else if a.listed_by == "author" { "Its author" } else { "The community, not its author" }, false, mut v)
                 let blood = match s.index { .Some(ix) => ix.blood.clone(), .None => "?" }
                 fact(st, "built", "Built by", "Drip's build server, Blood $blood", false, mut v)
                 match a.build_for(s.platform) {

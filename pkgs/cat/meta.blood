@@ -185,3 +185,79 @@ pub fn fetch_icons(apps_dir: str, out: str, token: str) -> u64 needs { http.Clie
 fn get_plain(url: str) -> http.ClientResponse needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
     http.Client.execute(http.ClientRequest.get(url).with_header("User-Agent", "drip-cat")?)?
 }
+
+/// The hand-curated Blood lists Drip trusts as a popularity signal (2026-12-26: the
+/// awesome-blood lists with ten or more stars that are curated by people, not generated).
+pub fn curated_lists() -> Vec<str> { [
+    "hashgraph-online/awesome-blood", "neiii/awesome-blood", "ExtraBinoss/awesome-blood",
+    "rbobillot/awesome-blood", "Ucok23/awesome-blood",
+] }
+
+@derive(std.Json, Eq)
+pub struct ListHit { pub repo: str, pub lists: Vec<str> = [] }
+
+@derive(std.Json)
+pub struct Lists { pub hits: Vec<ListHit> = [] }
+
+fn slug_char(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' }
+
+fn bytes_at(text: str, at: u64, key: str) -> bool {
+    for k in 0..key.len() { if text.byte(at + k) != key.byte(k) { return false } }
+    true
+}
+
+/// Every `github.com/owner/repo` named in a text, lower case, without duplicates.
+pub fn github_links(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let key = "github.com/"
+    let i: u64 = 0
+    while i + key.len() < text.len() {
+        if text.byte(i) == 'g' && bytes_at(text, i, key) {
+            let j = i + key.len()
+            let a = j
+            while j < text.len() && slug_char(text.byte(j)) { j += 1 }
+            if j < text.len() && text.byte(j) == '/' && j > a {
+                let owner = text[a..j].clone()
+                let b = j + 1
+                let k = b
+                while k < text.len() && slug_char(text.byte(k)) { k += 1 }
+                if k > b {
+                    let repo = text[b..k].clone()
+                    let repo2 = if repo.ends_with(".git") { repo[0..repo.len() - 4].clone() } else { repo }
+                    let s = std.text.lower("$owner/$repo2")
+                    if !out.contains(s) { out.push(s) }
+                }
+                i = k
+                continue
+            }
+        }
+        i += 1
+    }
+    out
+}
+
+/// Reads each curated list's README and records which repos it names.
+pub fn fetch_lists(token: str) -> Lists needs { http.Client } {
+    let hits: Vec<ListHit> = []
+    for list in curated_lists() {
+        let res: Option<http.ClientResponse> = try api_get_raw("/repos/$list/readme", token)
+        let .Some(r) = res else { continue }
+        if r.status != 200 { continue }
+        let text = std.text.from_utf8(r.body) ?? ""
+        for slug in github_links(text) {
+            let found = false
+            for i in 0..hits.len() {
+                if hits[i].repo == slug { if !hits[i].lists.contains(list) { hits[i].lists.push(list.clone()) }; found = true }
+            }
+            if !found { hits.push(ListHit { repo: slug.clone(), lists: [list.clone()] }) }
+        }
+    }
+    Lists { hits }
+}
+
+pub fn add_lists(mut ix: drip.core.Index, lists: Lists) {
+    for i in 0..ix.apps.len() {
+        let slug = std.text.lower(ix.apps[i].repo.replace("https://github.com/", ""))
+        for h in lists.hits { if h.repo == slug { ix.apps[i].lists = h.lists.clone() } }
+    }
+}
