@@ -14,7 +14,8 @@ usage:
   drip refresh              download the latest app list (checks its signature)
   drip search [words]       find apps
   drip info <app>           details and safety facts for one app
-  drip new [words]          programs found on GitHub, not reviewed yet (read only)
+  drip new [words] [--all]  programs found on GitHub, not reviewed yet, most popular first
+                            (only ones for this system unless --all)
   drip readme <app>         the app's README, as published with the signed list
   drip install <app>...     install apps
   drip list                 installed apps
@@ -141,9 +142,16 @@ fn run(a: Vec<str>) -> u8 needs { http.Client, std.sys.Fs, std.sys.Stdio, std.sy
         return 0
     }
     if c == "new" {
-        let found = search(drip.core.Index { serial: 0, blood: "", apps: discovered(l, src, true) }, std.text.join(rest, " "))
+        let all = rest.contains("--all")
+        let words: Vec<str> = []
+        for w in rest { if w != "--all" { words.push(w.clone()) } }
+        let found: Vec<drip.core.IndexApp> = []
+        for a in search(drip.core.Index { serial: 0, blood: "", apps: discovered(l, src, true) }, std.text.join(words, " ")) {
+            if all || a.fits(platform) { found.push(a.clone()) }
+        }
+        sort_apps(mut found, "popular")
         if found.is_empty() { say("nothing new found (or the list is not available)"); return 0 }
-        for a in found { say("${a.id}  ${a.summary}  (not reviewed)") }
+        for a in found { say("${a.id}  ★${a.stars}  ${a.summary}  (not reviewed)") }
         say("")
         say("${found.len()} programs found on GitHub that nobody has reviewed for Drip yet. They cannot be installed")
         say("from Drip until they are; `drip info <app>` shows details and how to suggest one.")
