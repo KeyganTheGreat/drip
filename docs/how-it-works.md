@@ -71,7 +71,9 @@ The catalogue repository runs a **scout** every day ([`scout.yml`](https://githu
 4. Programs go into `discovered/` with a proposed entry and their README, and are published as a second signed list, `discovered.json`, next to the app list.
 5. For apps already in the catalogue, a newer commit becomes a pull request ("Update btree to ...").
 
-Drip shows the second list as **New on GitHub, not reviewed**: the README, source and licence, a clear "not reviewed" note, and **Suggest it for Drip**, which opens the catalogue's "Add an app" form after asking. These apps cannot be installed until a person moves them into `apps/`, because nobody has checked or built them.
+A second workflow, [`found-builds.yml`](https://github.com/KeyganTheGreat/drip-catalogue/blob/main/.github/workflows/found-builds.yml), builds these programs on all three systems, about 40 per system per run: first the ones named in the curated awesome-blood lists, then by GitHub stars. The build jobs get no secrets and a read-only token, because they compile code nobody has reviewed. Archives go to the permanent `found-builds` release, and `builds.json` there records every attempt, so a program is only built again when its commit changes.
+
+Drip shows the second list as **New on GitHub, not reviewed**: the README, source and licence, a clear "not reviewed" note, and **Suggest it for Drip**, which opens the catalogue's "Add an app" form after asking. A program that has a build for your system can be installed, with an amber **checked by machine, not reviewed by a person** note: the signature, size and SHA-256 checks are the same as for catalogue apps, but nobody has read the code. Programs without a build can only be read about and suggested.
 
 On 2026-12-25 the scout found 389 programs among 1,669 Blood repositories, after skipping 437 without a licence, 81 with a non-permissive licence, 486 without a `package.blood` at the root, and 146 libraries.
 

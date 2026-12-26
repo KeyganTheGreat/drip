@@ -27,7 +27,8 @@
 - **Checked before anything runs.** The app list is signed; every download is checked against it. A changed file, an older list played back, or an unsigned list is refused and nothing is installed.
 - **Automatic updates**, on by default, with a one-click Undo. Updates that change an app's licence or who listed it wait for you.
 - **Updates itself** the same way.
-- **Finds new Blood software.** A daily scout looks through every public Blood repository it knows of and lists new programs under **New on GitHub, not reviewed**. You can read about them and suggest them; they become installable once someone reviews them.
+- **Finds new Blood software.** A daily scout looks through every public Blood repository it knows of and lists new programs under **New on GitHub, not reviewed**. The build server then builds them for every system, starting with the ones named in curated awesome-blood lists, then by stars. A program that builds can be installed with a clear **checked by machine, not reviewed by a person** warning; reviewed apps move into the catalogue.
+- **Open** any installed app from Drip: desktop apps start directly, terminal programs open in a new terminal.
 
 | Home | New on GitHub | Settings | Light theme |
 |---|---|---|---|
@@ -60,6 +61,7 @@ drip info <app>            source, exact version, licence, safety facts
 drip readme <app>          the app's README
 drip new [words]           programs found on GitHub, not reviewed yet
 drip install <app>...      install apps
+drip open <app>            start an installed app
 drip list                  installed apps
 drip update [<app>...]     update apps (all when none named)
 drip rollback <app>        back to the version before the last update

@@ -22,11 +22,21 @@ pub fn open_app(l: Layout, id: str, desktop: bool, platform: drip.core.Platform)
     let exe = std.path.join(std.path.join(l.home, cur.dir), cur.exe)
     let dir = std.path.join(l.home, cur.dir)
     let ok = match platform {
-        .WindowsX64 => if desktop {
-            detached("cmd", ["/c", "start", "", "/D", dir, exe])
-        } else {
-            // A new console that runs the program and stays open.
-            detached("cmd", ["/c", "start", id.clone(), "/D", dir.clone(), "cmd", "/k", exe])
+        .WindowsX64 => {
+            // Through Explorer, like a double-click: the app gets no handles from Drip, so
+            // Drip does not wait for it (cmd /c start would keep Drip's output pipes open).
+            // Explorer's exit code means nothing, so only a failure to run it counts.
+            let target = if desktop { exe.clone() } else {
+                let script = std.path.join(std.path.join(l.home, "open"), "$id.cmd")
+                make_dirs(std.path.join(l.home, "open"))?
+                let body = "@echo off\r\ntitle $id\r\ncd /d \"%USERPROFILE%\"\r\n\"$exe\"\r\necho.\r\ncmd /k\r\n"
+                write_atomic(script, std.bytes.of_str(body))?
+                script
+            }
+            let cmd = std.sys.command("explorer.exe")
+            cmd.args = [target.replace("/", "\\")]
+            let ran: Option<std.sys.Output> = try std.sys.Process.run_status(cmd)
+            ran.is_some()
         },
         .MacosArm64 => if desktop {
             detached("sh", ["-c", "nohup ${sh_quote(exe)} >/dev/null 2>&1 &"])
