@@ -165,7 +165,14 @@ pub fn State.all_visible(s: State) -> Vec<drip.core.IndexApp> {
         if keep { out.push(f.clone()) }
     }
     drip.sort_apps(mut out, s.settings.sort)
-    out
+    // Apps you can install (or have) come first, each group in the chosen order.
+    let ready: Vec<drip.core.IndexApp> = []
+    let rest: Vec<drip.core.IndexApp> = []
+    for a in out {
+        if a.build_for(s.platform).is_some() || s.is_installed(a.id) { ready.push(a.clone()) } else { rest.push(a.clone()) }
+    }
+    for a in rest { ready.push(a.clone()) }
+    ready
 }
 
 /// Not-reviewed apps matching the search; only shown under "All".
