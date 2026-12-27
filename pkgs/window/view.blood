@@ -214,7 +214,7 @@ fn app_list(s: State, st: Sty, mut v: ui.View<Msg>) {
 fn list_badge(s: State, st: Sty, a: drip.core.IndexApp, mut v: ui.View<Msg>) {
     if s.is_installed(a.id) { badge(s, st, a.id, mut v) }
     else if s.reviewed(a.id) { v.text("rev", "Reviewed", st.installed) }
-    else if a.build_for(s.platform).is_some() { v.text("ready", "Ready to install", st.update) }
+    else if a.build_for(s.platform).is_some() && a.fits(s.platform) { v.text("ready", "Ready to install", st.update) }
 }
 
 fn mini_row(st: Sty, key: str, name: str, detail: str, button: str, primary: bool, move msg: Msg, mut v: ui.View<Msg>) {

@@ -169,7 +169,7 @@ pub fn State.all_visible(s: State) -> Vec<drip.core.IndexApp> {
     let ready: Vec<drip.core.IndexApp> = []
     let rest: Vec<drip.core.IndexApp> = []
     for a in out {
-        if a.build_for(s.platform).is_some() || s.is_installed(a.id) { ready.push(a.clone()) } else { rest.push(a.clone()) }
+        if (a.build_for(s.platform).is_some() && a.fits(s.platform)) || s.is_installed(a.id) { ready.push(a.clone()) } else { rest.push(a.clone()) }
     }
     for a in rest { ready.push(a.clone()) }
     ready

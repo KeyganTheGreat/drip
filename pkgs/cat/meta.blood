@@ -29,10 +29,38 @@ pub fn category_names() -> Vec<str> {
 /// One category from the name and description; "utilities" when nothing matches.
 pub fn categorize(name: str, summary: str) -> str {
     let hay = " ${std.text.lower(name)} ${std.text.lower(summary)} "
-    for (cat, words) in category_rules() {
-        for w in words { if hay.contains(w) { return cat.clone() } }
+    let words = word_list(hay)
+    for (cat, keys) in category_rules() {
+        for k in keys { if keyword_hit(hay, words, k) { return cat.clone() } }
     }
     "utilities"
+}
+
+fn word_list(hay: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let b = std.bytes.Bytes.new()
+    for i in 0..hay.len() {
+        let c = hay.byte(i)
+        let w = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c >= 128
+        if w { b.push_byte(c) } else if b.len() > 0 { out.push(b.to_str() ?? ""); b = std.bytes.Bytes.new() }
+    }
+    if b.len() > 0 { out.push(b.to_str() ?? "") }
+    out
+}
+
+/// A keyword matches at the start of a word ("render" in "rendering"), never inside one
+/// ("nes" must not match "machines"). Keywords with spaces around them must be whole words;
+/// phrases match as phrases.
+fn keyword_hit(hay: str, words: Vec<str>, k: str) -> bool {
+    let t = k.trim()
+    if t.contains(" ") { return hay.contains(" $t") }
+    let whole = k.starts_with(" ") || k.ends_with(" ")
+    let bare = t.replace("-", "")
+    for w in words {
+        if whole { if w == t || w == bare { return true } }
+        else if w.starts_with(bare) { return true }
+    }
+    false
 }
 
 fn mentions_any(hay: str, words: Vec<str>) -> bool {
@@ -66,6 +94,12 @@ pub fn guess_platforms_from(desc: str, readme: str) -> Vec<str> {
     if mac && !win && !linux { return ["macos-arm64"] }
     if win && !mac && !linux { return ["windows-x64"] }
     if linux && !mac && !win { return ["linux-x64"] }
+    // Two systems named and the third not ("for macOS and Linux"): just those two.
+    let named: Vec<str> = []
+    if linux { named.push("linux-x64") }
+    if win { named.push("windows-x64") }
+    if mac { named.push("macos-arm64") }
+    if named.len() == 2 { return named }
     guess_platforms("$desc $readme")
 }
 

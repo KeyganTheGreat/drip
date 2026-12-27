@@ -116,8 +116,11 @@ pub fn IndexApp.from_entry(e: Entry, move builds: Vec<Build>) -> IndexApp {
 /// Whether `app` is for `platform`: a catalogue app needs a successful build for it; an app
 /// without builds (not reviewed) goes by its listed platforms, and none listed means any.
 pub fn IndexApp.fits(app: IndexApp, platform: Platform) -> bool {
+    // The systems it is meant for come first: a Mac app that happens to compile on Windows
+    // still is not a Windows app.
+    if !app.platforms.is_empty() && !app.platforms.contains(platform.name()) { return false }
     if !app.builds.is_empty() { return app.build_for(platform).is_some() }
-    app.platforms.is_empty() || app.platforms.contains(platform.name())
+    true
 }
 
 /// The successful build of `app` for `platform`, if there is one.
