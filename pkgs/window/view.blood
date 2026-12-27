@@ -213,7 +213,6 @@ fn app_list(s: State, st: Sty, mut v: ui.View<Msg>) {
 /// Installed / Update first; otherwise Reviewed, Ready to install, or nothing (read only).
 fn list_badge(s: State, st: Sty, a: drip.core.IndexApp, mut v: ui.View<Msg>) {
     if s.is_installed(a.id) { badge(s, st, a.id, mut v) }
-    else if s.reviewed(a.id) { v.text("rev", "Reviewed", st.installed) }
     else if a.build_for(s.platform).is_some() && a.fits(s.platform) { v.text("ready", "Ready to install", st.update) }
 }
 
