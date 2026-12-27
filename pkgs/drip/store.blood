@@ -310,9 +310,21 @@ pub fn rollback(l: Layout, id: str, platform: drip.core.Platform) -> str needs {
 pub fn remove(l: Layout, id: str, platform: drip.core.Platform) -> str needs { std.sys.Fs } fails { DripError } {
     let st = load_state(l)?
     if st.find(id).is_none() { fail oops("$id is not installed") }
+    // Move the folder aside first: Windows refuses while the app is running, and then nothing
+    // has been touched yet.
+    let dir = std.path.join(l.apps_dir(), id)
+    let aside = std.path.join(l.tmp_dir(), "removing-$id")
+    if exists(dir) {
+        make_dirs(l.tmp_dir())?
+        remove_tree(aside)?
+        std.sys.Fs.rename(dir, aside) catch {
+            std.sys.IoError { .. } => fail oops("$id is still running, so Windows will not let Drip remove it. Close $id (or end $id.exe in Task Manager) and try again.")
+        }
+    }
     remove_file(launcher_path(l, id, platform))?
-    remove_tree(std.path.join(l.apps_dir(), id))?
     st.drop(id)
     save_state(l, st)?
+    // Best effort: a leftover is cleared on the next removal.
+    let _ = try remove_tree(aside)
     "removed $id (files it wrote elsewhere, such as settings, were not touched)"
 }

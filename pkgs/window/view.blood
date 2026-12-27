@@ -185,13 +185,12 @@ fn badge(s: State, st: Sty, id: str, mut v: ui.View<Msg>) {
 fn app_list(s: State, st: Sty, mut v: ui.View<Msg>) {
     let open = match s.page { .App { id } => id.clone(), _ => "" }
     v.scroll("list", ui.Box { w: .Fixed { pt: 360.0 }, h: .Fill, style: st.list }) { mut v =>
-        let apps = s.visible()
+        let apps = s.all_visible()
         if apps.is_empty() {
             v.col("empty", ui.Box { style: st.row }) { mut v =>
                 v.text("t", if s.index.is_none() { "No app list yet. Press Refresh." } else { "No apps match." }, st.small)
             }
         }
-        let found = s.visible_found()
         for a in apps {
             let on = a.id == open
             v.row("app-${a.id}", ui.Box { gap: 12.0, align: .Center, style: if on { st.row_on } else { st.row } }) { mut v =>
@@ -200,7 +199,7 @@ fn app_list(s: State, st: Sty, mut v: ui.View<Msg>) {
                 v.col("txt", ui.Box { gap: 2.0 }) { mut v =>
                     v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                         v.text("name", a.name, if on { st.name_on } else { st.name })
-                        badge(s, st, a.id, mut v)
+                        list_badge(s, st, a, mut v)
                         v.space()
                         v.text("stars", stars(a.stars), st.star)
                     }
@@ -208,30 +207,14 @@ fn app_list(s: State, st: Sty, mut v: ui.View<Msg>) {
                 }
             }
         }
-        if !found.is_empty() {
-            v.col("found-head", ui.Box { gap: 2.0, style: st.row }) { mut v =>
-                v.text("h", "NEW ON GITHUB, NOT REVIEWED", st.h3)
-                v.text("n", "${found.len()} programs found by Drip's scout; read about them, suggest the good ones", st.faint)
-            }
-            for a in found {
-                let on = a.id == open
-                v.row("found-${a.id}", ui.Box { gap: 12.0, align: .Center, style: if on { st.row_on } else { st.row } }) { mut v =>
-                    v.on_click(.Open { id: a.id.clone() })
-                    app_icon(s, st, a, 36.0, mut v)
-                    v.col("txt", ui.Box { gap: 2.0 }) { mut v =>
-                        v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                            v.text("name", a.name, if on { st.name_on } else { st.body })
-                            if s.is_installed(a.id) { badge(s, st, a.id, mut v) }
-                            else if a.build_for(s.platform).is_some() { v.text("built", "Ready to install", st.installed) }
-                            v.space()
-                            v.text("stars", stars(a.stars), st.star)
-                        }
-                        v.text_box("summary", a.summary, .Fill, .Hug, st.small)
-                    }
-                }
-            }
-        }
     }
+}
+
+/// Installed / Update first; otherwise Reviewed, Ready to install, or nothing (read only).
+fn list_badge(s: State, st: Sty, a: drip.core.IndexApp, mut v: ui.View<Msg>) {
+    if s.is_installed(a.id) { badge(s, st, a.id, mut v) }
+    else if s.reviewed(a.id) { v.text("rev", "Reviewed", st.installed) }
+    else if a.build_for(s.platform).is_some() { v.text("ready", "Ready to install", st.update) }
 }
 
 fn mini_row(st: Sty, key: str, name: str, detail: str, button: str, primary: bool, move msg: Msg, mut v: ui.View<Msg>) {

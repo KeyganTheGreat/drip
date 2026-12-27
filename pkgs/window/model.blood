@@ -151,6 +151,23 @@ pub fn State.found(s: State, id: str) -> Option<drip.core.IndexApp> {
     .None
 }
 
+/// One list: reviewed catalogue apps and programs found on GitHub, filtered and sorted
+/// together (installed found apps also count under Installed and Updates).
+pub fn State.all_visible(s: State) -> Vec<drip.core.IndexApp> {
+    let out = s.visible()
+    for f in drip.search(drip.core.Index { serial: 0, blood: "", apps: s.discovered.clone() }, s.query) {
+        if s.reviewed(f.id) { continue }
+        let keep = match s.filter {
+            .All => s.keeps(f)
+            .Installed => s.is_installed(f.id)
+            .Updates => s.has_update(f.id)
+        }
+        if keep { out.push(f.clone()) }
+    }
+    drip.sort_apps(mut out, s.settings.sort)
+    out
+}
+
 /// Not-reviewed apps matching the search; only shown under "All".
 pub fn State.visible_found(s: State) -> Vec<drip.core.IndexApp> {
     if s.filter != .All { return [] }
