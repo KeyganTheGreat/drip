@@ -16,8 +16,8 @@ for f in drip drip-store libwgpu_native.so; do
 done
 chmod 755 "$app/drip" "$app/drip-store"
 cp -f "$here/LICENSE" "$app/LICENSE"
+rm -rf "$app/test-catalogue"   # a test build's app list must not outlive it
 if [ -d "$here/test-catalogue" ]; then
-  rm -rf "$app/test-catalogue"
   cp -r "$here/test-catalogue" "$app/test-catalogue"
 fi
 ln -sf "$app/drip" "$prefix/bin/drip"

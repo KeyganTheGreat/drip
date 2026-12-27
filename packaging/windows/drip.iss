@@ -52,6 +52,13 @@ Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignor
 Source: "..\..\dist\test-catalogue\*"; DestDir: "{app}\test-catalogue"; Flags: ignoreversion recursesubdirs
 #endif
 
+#if TestCatalogue != "1"
+[InstallDelete]
+; A test build left its bundled app list behind; Drip would keep using it instead of the real
+; catalogue.
+Type: filesandordirs; Name: "{app}\test-catalogue"
+#endif
+
 [Icons]
 Name: "{autoprograms}\Drip"; Filename: "{app}\drip-store.exe"; Comment: "Install Blood apps"
 Name: "{autodesktop}\Drip"; Filename: "{app}\drip-store.exe"; Tasks: desktopicon
