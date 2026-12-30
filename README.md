@@ -1,3 +1,5 @@
+[![BloodPkg](https://bloodpkg.org/badge/keyganthegreat/drip.svg)](https://bloodpkg.org/pkg/keyganthegreat/drip/)
+
 <p align="center">
   <img src="assets/drip-icon-128.png" width="96" alt="Drip logo: a red drop with a download arrow">
 </p>
